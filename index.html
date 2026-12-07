@@ -251,6 +251,7 @@
             <div class="row" style="margin-top:10px;">
               <button class="btn btn-primary btn-lg" id="startSrsBtn" style="flex:1;">⚡ مرور امروز (SRS)</button>
             </div>
+            <div id="srsDashboard" class="srs-dashboard" aria-live="polite"></div>
           </div>
 
           <div class="panel" style="border-color:var(--info);border-width:2px;">
@@ -301,9 +302,9 @@
               </div>
               <div class="row" style="margin-top:14px;flex-wrap:wrap;gap:8px;">
                 <button class="btn" id="fcSpeakBtn" style="flex:0 0 auto;">🔊</button>
-                <button class="btn btn-danger" data-rate="bad" style="flex:1;min-width:100px;">بلد نبودم ❌</button>
-                <button class="btn btn-warning" data-rate="medium" style="flex:1;min-width:100px;">نصفه ⚠️</button>
-                <button class="btn btn-success" data-rate="good" style="flex:1;min-width:100px;">بلدم ✔️</button>
+                <button class="btn btn-danger" data-rate="bad" style="flex:1;min-width:100px;">❌ بلد نیستم</button>
+                <button class="btn btn-warning" data-rate="medium" style="flex:1;min-width:100px;">⚠️ نصفه بلدم</button>
+                <button class="btn btn-success" data-rate="good" style="flex:1;min-width:100px;">✔️ بلدم</button>
               </div>
             </div>
           </div>
@@ -1532,7 +1533,7 @@
       <!-- ═══════════════════════════════════════════════════════
        SCRIPT
        ═══════════════════════════════════════════════════════ -->
-      <script src="./js/JS-6.js"></script>
+      <script src="./js/app.js"></script>
 </body>
 
 

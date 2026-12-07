@@ -6000,3 +6000,59 @@ CSS-5  (responsive کامل: tablet + mobile + tiny + landscape + laptop + deskt
     opacity: 0.25;
   }
 }
+
+
+/* ============================================================
+   🧠 SRS DASHBOARD — افزوده‌شده بدون تغییر استایل‌های قبلی
+   ============================================================ */
+.srs-dashboard {
+  margin-top: 14px;
+  padding: 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+.srs-dashboard-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.srs-dashboard-head > div { display: flex; flex-direction: column; gap: 2px; }
+.srs-dashboard-head small { color: var(--muted); font-size: 11px; }
+.srs-retention {
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 800;
+  padding: 4px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-glow);
+}
+.srs-dashboard-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+.srs-metric {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 10px 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.srs-metric strong { font-size: 21px; line-height: 1.2; color: var(--text); }
+.srs-metric span { color: var(--muted); font-size: 10px; text-align: center; }
+.srs-metric.due strong { color: var(--warning); }
+.srs-metric.mature strong { color: var(--accent); }
+.srs-metric.streak strong { color: var(--primary); }
+@media (max-width: 520px) {
+  .srs-dashboard { padding: 10px; }
+  .srs-dashboard-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .srs-metric strong { font-size: 18px; }
+}
