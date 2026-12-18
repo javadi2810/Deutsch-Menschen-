@@ -1903,13 +1903,670 @@
     // ═══════════════════════════════════════════════════════════════════
     // WORD TABLE — جدول تمیز (بدون آیکون، فقط رنگ پس‌زمینه)
     // ═══════════════════════════════════════════════════════════════════
+    let activeWordFolderFilter = 'all';
+    let wordSelectMode = false;
+    const selectedWordIds = new Set();
+    let wordSelectLessonId = '';
+    let lastFilteredListWords = [];
+    let lastFilteredCardWords = [];
+    const WF_STRIP_LIMIT = 24;
+    const CF_CHUNK_SIZE = 60;
+
+    function syncWordSelectLesson() {
+        const curId = getLesson()?.id || '';
+        if (curId !== wordSelectLessonId) {
+            wordSelectLessonId = curId;
+            selectedWordIds.clear();
+        }
+    }
+
+    function buildWordFolderIndex() {
+        const byRef = new Map();
+        const byDe = new Map();
+        const folders = getCustomFolders();
+        for (let i = 0; i < folders.length; i++) {
+            const f = folders[i];
+            const fid = f.id;
+            const items = f.items;
+            if (!Array.isArray(items)) continue;
+            for (let j = 0; j < items.length; j++) {
+                const it = items[j];
+                if (!it || it.type !== 'word') continue;
+                if (it.refId) {
+                    let s = byRef.get(it.refId);
+                    if (!s) { s = new Set(); byRef.set(it.refId, s); }
+                    s.add(fid);
+                }
+                const norm = normItemText(it.de);
+                if (norm) {
+                    let s = byDe.get(norm);
+                    if (!s) { s = new Set(); byDe.set(norm, s); }
+                    s.add(fid);
+                }
+            }
+        }
+        return { byRef, byDe };
+    }
+
+    function getWordFolderIdsFast(w, idx) {
+        if (!w || !idx) return null;
+        const refSet = w.id ? idx.byRef.get(w.id) : null;
+        const deSet = idx.byDe.get(normItemText(getFullGermanWord(w)));
+        if (!refSet && !deSet) return null;
+        if (refSet && !deSet) return refSet;
+        if (!refSet && deSet) return deSet;
+        const merged = new Set(refSet);
+        deSet.forEach(id => merged.add(id));
+        return merged;
+    }
+
+    function getFolderMetaMap() {
+        const map = new Map();
+        const folders = getCustomFolders();
+        for (let i = 0; i < folders.length; i++) {
+            const f = folders[i];
+            map.set(f.id, {
+                id: f.id,
+                name: f.name || 'پوشه',
+                color: safeCoverColor(f.color)
+            });
+        }
+        return map;
+    }
+
+    function buildBookmarkInfoFromFolders(matched, preferredFolderId) {
+        if (!matched || !matched.length) {
+            return { count: 0, color: '', styleAttr: '', title: 'ذخیره' };
+        }
+        let primary = matched[0];
+        if (preferredFolderId && preferredFolderId !== 'all' && preferredFolderId !== 'any' && preferredFolderId !== 'none') {
+            const hit = matched.find(m => m.id === preferredFolderId);
+            if (hit) primary = hit;
+        }
+        const color = safeCoverColor(primary.color);
+        const names = matched.slice(0, 4).map(m => m.name).filter(Boolean);
+        const more = matched.length > 4 ? ` (+${matched.length - 4})` : '';
+        return {
+            count: matched.length,
+            color,
+            styleAttr: ` style="--bm-color:${esc(color)};"`,
+            title: names.length ? `ذخیره در: ${names.join('، ')}${more}` : 'ذخیره'
+        };
+    }
+
+    function getBookmarkInfoFromIds(fids, metaMap, preferredFolderId) {
+        if (!fids || !fids.size || !metaMap) {
+            return { count: 0, color: '', styleAttr: '', title: 'ذخیره' };
+        }
+        const matched = [];
+        fids.forEach(fid => {
+            const m = metaMap.get(fid);
+            if (m) matched.push(m);
+        });
+        return buildBookmarkInfoFromFolders(matched, preferredFolderId);
+    }
+
+    function getBookmarkInfoForItem(item, preferredFolderId) {
+        const folders = getFoldersContainingItem(item);
+        if (!folders.length) {
+            return { count: 0, color: '', styleAttr: '', title: 'ذخیره' };
+        }
+        const matched = folders.map(f => ({ id: f.id, name: f.name || 'پوشه', color: safeCoverColor(f.color) }));
+        return buildBookmarkInfoFromFolders(matched, preferredFolderId);
+    }
+
+    function applyBookmarkColorStyle(btn, info) {
+        if (!btn) return;
+        if (info && info.count > 0 && info.color) {
+            btn.style.setProperty('--bm-color', info.color);
+            btn.title = info.title || 'ذخیره';
+        } else {
+            btn.style.removeProperty('--bm-color');
+            btn.title = 'ذخیره';
+        }
+    }
+
+    function wordMatchesFolderFilterFast(w, folderFilter, idx) {
+        if (!folderFilter || folderFilter === 'all') return true;
+        const fids = getWordFolderIdsFast(w, idx);
+        const count = fids ? fids.size : 0;
+        if (folderFilter === 'any') return count > 0;
+        if (folderFilter === 'none') return count === 0;
+        return !!(fids && fids.has(folderFilter));
+    }
+
+    function computeLessonWordCountsByFolder(allWords, idx) {
+        const countByFolder = new Map();
+        let anyCount = 0;
+        let noneCount = 0;
+        for (let i = 0; i < allWords.length; i++) {
+            const fids = getWordFolderIdsFast(allWords[i], idx);
+            if (fids && fids.size > 0) {
+                anyCount++;
+                fids.forEach(fid => countByFolder.set(fid, (countByFolder.get(fid) || 0) + 1));
+            } else {
+                noneCount++;
+            }
+        }
+        return { countByFolder, anyCount, noneCount };
+    }
+
+    function sortCustomFolders(folders, mode, countByFolder) {
+        const arr = folders.slice();
+        const getTotal = f => Array.isArray(f.items) ? f.items.length : 0;
+        const getLessonCnt = f => countByFolder ? (countByFolder.get(f.id) || 0) : 0;
+        if (mode === 'alpha') {
+            arr.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'fa'));
+        } else if (mode === 'lesson') {
+            arr.sort((a, b) => getLessonCnt(b) - getLessonCnt(a) || getTotal(b) - getTotal(a) || (b.createdAt || 0) - (a.createdAt || 0));
+        } else if (mode === 'total') {
+            arr.sort((a, b) => getTotal(b) - getTotal(a) || (b.createdAt || 0) - (a.createdAt || 0));
+        } else if (mode === 'least') {
+            arr.sort((a, b) => getTotal(a) - getTotal(b) || (b.createdAt || 0) - (a.createdAt || 0));
+        } else if (mode === 'newest') {
+            arr.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        } else if (mode === 'oldest') {
+            arr.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+        } else {
+            // 'pinned': pinned first, then lesson-populated or newest
+            arr.sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.createdAt || 0) - (a.createdAt || 0));
+        }
+        return arr;
+    }
+
+    function togglePinCustomFolder(folderId) {
+        const f = getCustomFolder(folderId);
+        if (!f) return;
+        f.pinned = !f.pinned;
+        save();
+        populateWordFolderFilters();
+        renderFoldersTab();
+        if (document.getElementById('modalFolderManager')?.classList.contains('active')) renderFolderManagerModal();
+        toast(f.pinned ? `📌 «${f.name}» پین شد` : `پین «${f.name}» برداشته شد`, 'success');
+    }
+
+    function getUnsortedSavedItems() {
+        if (!Array.isArray(state.unsortedSavedItems)) state.unsortedSavedItems = [];
+        return state.unsortedSavedItems;
+    }
+
+    function countUniqueItemsInFolders(targetIdsSet) {
+        const remaining = getCustomFolders().filter(f => !targetIdsSet.has(f.id));
+        const inRemaining = [];
+        remaining.forEach(f => {
+            if (Array.isArray(f.items)) f.items.forEach(it => inRemaining.push(it));
+        });
+        const uniqueInTarget = [];
+        let sharedCount = 0;
+        let totalRaw = 0;
+        getCustomFolders().forEach(f => {
+            if (!targetIdsSet.has(f.id)) return;
+            const items = Array.isArray(f.items) ? f.items : [];
+            items.forEach(it => {
+                totalRaw++;
+                const alreadyInTarget = uniqueInTarget.some(u => itemsMatch(u, it));
+                if (!alreadyInTarget) {
+                    uniqueInTarget.push(it);
+                    if (inRemaining.some(r => itemsMatch(r, it))) sharedCount++;
+                }
+            });
+        });
+        return { totalRaw, uniqueItems: uniqueInTarget, sharedCount };
+    }
+
+    function askFolderDeleteMode(title, message, note) {
+        return new Promise(resolve => {
+            const modal = document.getElementById('modalFolderDeleteChoice');
+            if (!modal) {
+                resolve('cancel');
+                return;
+            }
+            const tEl = document.getElementById('fdcTitle');
+            const mEl = document.getElementById('fdcMessage');
+            const nEl = document.getElementById('fdcNote');
+            const keepBtn = document.getElementById('fdcKeepItemsBtn');
+            const wipeBtn = document.getElementById('fdcDeleteAllBtn');
+            const cancelBtn = document.getElementById('fdcCancelBtn');
+            const closeBtn = document.getElementById('fdcCloseBtn');
+
+            if (tEl) tEl.textContent = title;
+            if (mEl) mEl.textContent = message;
+            if (nEl) {
+                nEl.textContent = note || '';
+                nEl.classList.toggle('hidden', !note);
+            }
+
+            const finish = mode => {
+                modal.classList.remove('active');
+                syncBodyScrollLock();
+                keepBtn?.removeEventListener('click', onKeep);
+                wipeBtn?.removeEventListener('click', onWipe);
+                cancelBtn?.removeEventListener('click', onCancel);
+                closeBtn?.removeEventListener('click', onCancel);
+                modal.removeEventListener('click', onBackdrop);
+                document.removeEventListener('keydown', onKey, true);
+                resolve(mode);
+            };
+            const onKeep = () => finish('keep');
+            const onWipe = () => finish('wipe');
+            const onCancel = () => finish('cancel');
+            const onBackdrop = e => { if (e.target === modal) finish('cancel'); };
+            const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); finish('cancel'); } };
+
+            keepBtn?.addEventListener('click', onKeep);
+            wipeBtn?.addEventListener('click', onWipe);
+            cancelBtn?.addEventListener('click', onCancel);
+            closeBtn?.addEventListener('click', onCancel);
+            modal.addEventListener('click', onBackdrop);
+            document.addEventListener('keydown', onKey, true);
+            modal.classList.add('active');
+            document.body.classList.add('locked');
+        });
+    }
+
+    function preserveOrphanItemsToUnsorted(uniqueItems, dropIdsSet) {
+        const remaining = getCustomFolders().filter(f => !dropIdsSet.has(f.id));
+        const unsorted = getUnsortedSavedItems();
+        let moved = 0;
+        uniqueItems.forEach(it => {
+            const existsInOther = remaining.some(f => Array.isArray(f.items) && f.items.some(x => itemsMatch(x, it)));
+            if (existsInOther) return;
+            if (unsorted.some(u => itemsMatch(u, it))) return;
+            unsorted.unshift(Object.assign({}, it, { id: it.id || ('fi-' + uid()), keptAt: Date.now() }));
+            moved++;
+        });
+        return moved;
+    }
+
+    async function deleteCustomFolderWithConfirm(folderId) {
+        const f = getCustomFolder(folderId);
+        if (!f) return false;
+        const drop = new Set([f.id]);
+        const { uniqueItems, sharedCount } = countUniqueItemsInFolders(drop);
+
+        let mode = 'wipe';
+        if (!uniqueItems.length) {
+            const ok = await appConfirm(`حذف پوشه خالی «${f.name}»؟`, 'حذف پوشه');
+            if (!ok) return false;
+        } else {
+            const note = sharedCount
+                ? `نکته: ${sharedCount} مورد از این پوشه در پوشه‌های دیگر هم ذخیره شده‌اند و آنجا محفوظ می‌مانند.`
+                : '';
+            mode = await askFolderDeleteMode(
+                `🗑 حذف پوشه «${f.name}»`,
+                `این پوشه دارای ${uniqueItems.length} مورد ذخیره‌شده است. می‌خواهید فقط خود پوشه حذف شود یا پوشه به همراه همه مواردش؟`,
+                note
+            );
+            if (mode === 'cancel') return false;
+        }
+
+        let moved = 0;
+        if (mode === 'keep') {
+            moved = preserveOrphanItemsToUnsorted(uniqueItems, drop);
+        }
+        state.customFolders = getCustomFolders().filter(x => !drop.has(x.id));
+        if (activeWordFolderFilter === f.id) activeWordFolderFilter = 'all';
+        if (cfSelectedFolderId === f.id) cfSelectedFolderId = null;
+        cfBulkSelectedIds.delete(f.id);
+        fmBulkSelectedIds.delete(f.id);
+        save();
+        renderWordTable();
+        renderCards();
+        renderFoldersTab();
+        if (document.getElementById('modalFolderManager')?.classList.contains('active')) renderFolderManagerModal();
+        if (mode === 'keep') {
+            toast(moved ? `📦 پوشه حذف شد و ${moved} مورد در «بدون پوشه» حفظ شدند` : '📦 پوشه حذف شد؛ همه موارد در پوشه‌های دیگر محفوظ بودند', 'success');
+        } else {
+            toast('🗑 پوشه حذف شد', 'success');
+        }
+        return true;
+    }
+
+    async function deleteMultipleCustomFoldersWithConfirm(idsSet) {
+        const ids = [...idsSet];
+        if (!ids.length) return false;
+        const drop = new Set(ids);
+        const { uniqueItems, sharedCount } = countUniqueItemsInFolders(drop);
+
+        let mode = 'wipe';
+        if (!uniqueItems.length) {
+            const ok = await appConfirm(`حذف ${ids.length} پوشه خالی انتخاب‌شده؟`, `حذف ${ids.length} پوشه`);
+            if (!ok) return false;
+        } else {
+            const note = sharedCount
+                ? `نکته: ${sharedCount} مورد در پوشه‌های دیگر هم ذخیره شده‌اند و آنجا محفوظ می‌مانند.`
+                : '';
+            mode = await askFolderDeleteMode(
+                `🗑 حذف ${ids.length} پوشه`,
+                `این پوشه‌ها در مجموع ${uniqueItems.length} مورد ذخیره‌شده یکتا دارند. می‌خواهید فقط پوشه‌ها حذف شوند یا همراه با همه موارد داخلشان؟`,
+                note
+            );
+            if (mode === 'cancel') return false;
+        }
+
+        let moved = 0;
+        if (mode === 'keep') {
+            moved = preserveOrphanItemsToUnsorted(uniqueItems, drop);
+        }
+        state.customFolders = getCustomFolders().filter(x => !drop.has(x.id));
+        if (drop.has(activeWordFolderFilter)) activeWordFolderFilter = 'all';
+        if (drop.has(cfSelectedFolderId)) cfSelectedFolderId = null;
+        idsSet.clear();
+        cfBulkSelectedIds.clear();
+        fmBulkSelectedIds.clear();
+        save();
+        renderWordTable();
+        renderCards();
+        renderFoldersTab();
+        if (document.getElementById('modalFolderManager')?.classList.contains('active')) renderFolderManagerModal();
+        if (mode === 'keep') {
+            toast(moved ? `📦 ${ids.length} پوشه حذف شد و ${moved} مورد در «بدون پوشه» حفظ شدند` : `📦 ${ids.length} پوشه حذف شد`, 'success');
+        } else {
+            toast(`🗑 ${ids.length} پوشه حذف شد`, 'success');
+        }
+        return true;
+    }
+
+    function setWordFolderFilter(val) {
+        const next = val || 'all';
+        activeWordFolderFilter = (activeWordFolderFilter === next && next !== 'all') ? 'all' : next;
+        renderWordTable();
+        renderCards();
+    }
+
+    function openFolderFromFilter(folderId) {
+        cfSelectedFolderId = folderId;
+        cfDetailTypeFilter = 'all';
+        const tabBtn = document.querySelector('.tab[data-tab="folders"]');
+        if (tabBtn) tabBtn.click();
+        else switchTab('folders');
+        renderFoldersTab();
+    }
+
+    function toggleWordSelectMode(forceVal) {
+        syncWordSelectLesson();
+        wordSelectMode = typeof forceVal === 'boolean' ? forceVal : !wordSelectMode;
+        if (!wordSelectMode) selectedWordIds.clear();
+        renderWordTable();
+        renderCards();
+        updateWordBulkBar();
+    }
+
+    function getActiveVisibleFilteredWords() {
+        const tab = getActiveTabName();
+        return tab === 'cards' ? lastFilteredCardWords : lastFilteredListWords;
+    }
+
+    function updateWordBulkBar() {
+        const bar = document.getElementById('wordBulkBar');
+        if (!bar) return;
+        const tab = getActiveTabName();
+        const show = wordSelectMode && (tab === 'list' || tab === 'cards');
+        bar.classList.toggle('hidden', !show);
+        document.body.classList.toggle('wb-visible', show);
+        if (!show) return;
+
+        const visible = getActiveVisibleFilteredWords();
+        const count = selectedWordIds.size;
+        const activeFolder = (activeWordFolderFilter !== 'all' && activeWordFolderFilter !== 'any' && activeWordFolderFilter !== 'none')
+            ? getCustomFolder(activeWordFolderFilter)
+            : null;
+        const allVisibleSelected = visible.length > 0 && visible.every(w => selectedWordIds.has(w.id));
+
+        bar.innerHTML = `
+          <div class="wb-left">
+            <span class="wb-count">${count}</span>
+            <span class="wb-label">${count ? 'لغت انتخاب شد' : 'لغات را تیک بزنید'}</span>
+            <button type="button" class="wb-mini-btn" data-wb-select-all>${allVisibleSelected ? 'لغو انتخاب' : `همه (${visible.length})`}</button>
+            ${count ? `<button type="button" class="wb-mini-btn" data-wb-clear>پاک کردن</button>` : ''}
+          </div>
+          <div class="wb-right">
+            <button type="button" class="wb-action-btn primary" data-wb-assign ${count ? '' : 'disabled'}>📁 افزودن به پوشه</button>
+            ${activeFolder && count ? `<button type="button" class="wb-action-btn danger" data-wb-remove-cur>🗑 حذف از «${esc(activeFolder.name)}»</button>` : ''}
+            <button type="button" class="wb-close-btn" data-wb-exit aria-label="بستن حالت انتخاب">✕</button>
+          </div>
+        `;
+
+        bar.querySelector('[data-wb-select-all]')?.addEventListener('click', () => {
+            if (allVisibleSelected) {
+                visible.forEach(w => selectedWordIds.delete(w.id));
+            } else {
+                visible.forEach(w => selectedWordIds.add(w.id));
+            }
+            renderWordTable();
+            renderCards();
+        });
+        bar.querySelector('[data-wb-clear]')?.addEventListener('click', () => {
+            selectedWordIds.clear();
+            renderWordTable();
+            renderCards();
+        });
+        bar.querySelector('[data-wb-assign]')?.addEventListener('click', () => {
+            if (!selectedWordIds.size) return;
+            openBulkAssignModal([...selectedWordIds]);
+        });
+        bar.querySelector('[data-wb-remove-cur]')?.addEventListener('click', async () => {
+            if (!activeFolder || !selectedWordIds.size) return;
+            const ids = new Set(selectedWordIds);
+            const selectedWords = getWords().filter(w => ids.has(w.id));
+            const ok = await appConfirm(`حذف ${selectedWords.length} لغت انتخاب‌شده از پوشه «${activeFolder.name}»؟`, 'حذف از پوشه');
+            if (!ok) return;
+            const before = Array.isArray(activeFolder.items) ? activeFolder.items.length : 0;
+            const targetItems = selectedWords.map(w => ({ type: 'word', refId: w.id, de: getFullGermanWord(w) }));
+            activeFolder.items = (activeFolder.items || []).filter(it => !targetItems.some(ti => itemsMatch(it, ti)));
+            const removed = before - activeFolder.items.length;
+            save();
+            selectedWordIds.clear();
+            renderWordTable();
+            renderCards();
+            renderFoldersTab();
+            toast(`🗑 ${removed} لغت از «${activeFolder.name}» حذف شد`, 'success');
+        });
+        bar.querySelector('[data-wb-exit]')?.addEventListener('click', () => toggleWordSelectMode(false));
+    }
+
+    function renderFolderEmptyState(container, emptyText) {
+        if (!container) return false;
+        if (activeWordFolderFilter === 'all') return false;
+        const f = (activeWordFolderFilter !== 'any' && activeWordFolderFilter !== 'none')
+            ? getCustomFolder(activeWordFolderFilter)
+            : null;
+        const label = f
+            ? `<span class="cf-color-dot inline" style="--cf-color:${esc(safeCoverColor(f.color))};"></span> «${esc(f.name)}»`
+            : (activeWordFolderFilter === 'any' ? 'پوشه‌های ذخیره‌شده' : 'لغات بدون پوشه');
+        const totalInFolder = f && Array.isArray(f.items) ? f.items.length : 0;
+        container.innerHTML = `<div class="wf-empty-state">
+          <div class="wf-empty-dot-wrap">${f ? `<span class="cf-color-dot lg" style="--cf-color:${esc(safeCoverColor(f.color))};"></span>` : `<span class="cf-color-dot lg" style="--cf-color:#64748b;"></span>`}</div>
+          <div class="wf-empty-title">لغتی در ${label} برای این درس پیدا نشد</div>
+          <div class="wf-empty-sub">${f && totalInFolder > 0 ? `این پوشه در مجموع ${totalInFolder} مورد (از جمله درس‌های دیگر یا جملات) دارد.` : esc(emptyText || 'می‌توانید با آیکون ذخیره یا «انتخاب چندتایی»، لغات را به این پوشه اضافه کنید.')}</div>
+          <div class="wf-empty-actions">
+            <button type="button" class="btn btn-sm btn-primary" data-wf-reset>نمایش همه لغات درس</button>
+            ${f ? `<button type="button" class="btn btn-sm" data-wf-open-folder="${esc(f.id)}">باز کردن پوشه ↗</button>` : ''}
+            ${f ? `<button type="button" class="btn btn-sm" data-wf-del-folder="${esc(f.id)}" style="color:var(--danger);">🗑 حذف پوشه</button>` : ''}
+          </div>
+        </div>`;
+        container.querySelector('[data-wf-reset]')?.addEventListener('click', () => {
+            activeWordFolderFilter = 'all';
+            renderWordTable();
+            renderCards();
+        });
+        container.querySelector('[data-wf-open-folder]')?.addEventListener('click', () => {
+            openFolderFromFilter(f.id);
+        });
+        container.querySelector('[data-wf-del-folder]')?.addEventListener('click', () => {
+            deleteCustomFolderWithConfirm(f.id);
+        });
+        return true;
+    }
+
+    function populateWordFolderFilters(precomputedIdx, precomputedCounts) {
+        const folders = getCustomFolders();
+        const validIds = new Set(['all', 'any', 'none', ...folders.map(f => f.id)]);
+        if (!validIds.has(activeWordFolderFilter)) activeWordFolderFilter = 'all';
+
+        const idx = precomputedIdx || buildWordFolderIndex();
+        const allWords = getWords();
+        const { countByFolder, anyCount, noneCount } = precomputedCounts || computeLessonWordCountsByFolder(allWords, idx);
+
+        const activeFolder = (activeWordFolderFilter !== 'all' && activeWordFolderFilter !== 'any' && activeWordFolderFilter !== 'none')
+            ? getCustomFolder(activeWordFolderFilter)
+            : null;
+
+        // Prioritize: active folder first, then pinned, then folders with words in this lesson, then newest
+        const ordered = folders.slice().sort((a, b) => {
+            const aAct = activeFolder && a.id === activeFolder.id ? 1 : 0;
+            const bAct = activeFolder && b.id === activeFolder.id ? 1 : 0;
+            if (aAct !== bAct) return bAct - aAct;
+            const aPin = a.pinned ? 1 : 0;
+            const bPin = b.pinned ? 1 : 0;
+            if (aPin !== bPin) return bPin - aPin;
+            const aHas = (countByFolder.get(a.id) || 0) > 0 ? 1 : 0;
+            const bHas = (countByFolder.get(b.id) || 0) > 0 ? 1 : 0;
+            if (aHas !== bHas) return bHas - aHas;
+            return (b.createdAt || 0) - (a.createdAt || 0);
+        });
+        const shownFolders = ordered.slice(0, WF_STRIP_LIMIT);
+        const hiddenCount = Math.max(0, ordered.length - shownFolders.length);
+
+        ['listFolderStrip', 'cardFolderStrip'].forEach(stripId => {
+            const wrap = document.getElementById(stripId);
+            if (!wrap) return;
+
+            if (!folders.length) {
+                wrap.innerHTML = `<div class="wf-empty-strip-row">
+                  <button type="button" class="wf-create-empty-btn" data-wf-new-folder>
+                    <span class="wf-create-plus">＋</span>
+                    <span>ساخت پوشه برای دسته‌بندی و فیلتر لغات</span>
+                  </button>
+                  <button type="button" class="wf-head-btn wf-select-toggle${wordSelectMode ? ' is-active' : ''}" data-wf-toggle-select>${wordSelectMode ? '✓ پایان انتخاب' : '☑️ انتخاب چندتایی'}</button>
+                </div>`;
+                wrap.querySelector('[data-wf-new-folder]')?.addEventListener('click', () => openCustomFolderModal());
+                wrap.querySelector('[data-wf-toggle-select]')?.addEventListener('click', () => toggleWordSelectMode());
+                return;
+            }
+
+            const folderCardsHtml = shownFolders.map(f => {
+                const col = safeCoverColor(f.color);
+                const cnt = countByFolder.get(f.id) || 0;
+                const isActive = activeWordFolderFilter === f.id;
+                return `<button type="button" class="wf-card${isActive ? ' active' : ''}${cnt === 0 ? ' is-zero' : ''}" data-wf-select="${esc(f.id)}" style="--wf-color:${esc(col)};" aria-pressed="${isActive}">
+                  <span class="wf-color-bar"></span>
+                  <span class="wf-text">
+                    <span class="wf-name">${f.pinned ? '<span class="wf-pin-mark">📌</span>' : ''}${esc(f.name)}</span>
+                    <span class="wf-meta">${cnt} در درس · ${Array.isArray(f.items) ? f.items.length : 0} کل</span>
+                  </span>
+                </button>`;
+            }).join('');
+
+            const moreCardHtml = hiddenCount > 0
+                ? `<button type="button" class="wf-card wf-card-more" data-wf-open-manager style="--wf-color:#6366f1;">
+                    <span class="wf-text">
+                      <span class="wf-name">＋${hiddenCount} پوشه دیگر</span>
+                      <span class="wf-meta">جستجو و مدیریت</span>
+                    </span>
+                  </button>`
+                : '';
+
+            const activeBarHtml = activeWordFolderFilter !== 'all' ? (() => {
+                const barColor = activeFolder ? safeCoverColor(activeFolder.color) : (activeWordFolderFilter === 'any' ? '#6366f1' : '#64748b');
+                const barTitle = activeFolder ? activeFolder.name : (activeWordFolderFilter === 'any' ? 'ذخیره‌شده در پوشه‌ها' : 'بدون پوشه');
+                const barCount = activeFolder ? (countByFolder.get(activeFolder.id) || 0) : (activeWordFolderFilter === 'any' ? anyCount : noneCount);
+                const barTotal = activeFolder && Array.isArray(activeFolder.items) ? activeFolder.items.length : null;
+                return `<div class="wf-active-bar" style="--wf-color:${esc(barColor)};">
+                  <div class="wf-active-info">
+                    <span class="wf-active-dot"></span>
+                    <span class="wf-active-label">در حال نمایش: <strong>${esc(barTitle)}</strong></span>
+                    <span class="wf-active-count">${barCount} در درس${barTotal !== null ? ` · ${barTotal} کل` : ''}</span>
+                  </div>
+                  <div class="wf-active-actions">
+                    ${activeFolder ? `<button type="button" class="wf-active-link" data-wf-pin="${esc(activeFolder.id)}" title="${activeFolder.pinned ? 'برداشتن پین' : 'پین کردن'}">${activeFolder.pinned ? '📌 پین‌شده' : 'پین'}</button>` : ''}
+                    ${activeFolder ? `<button type="button" class="wf-active-link" data-wf-edit="${esc(activeFolder.id)}" title="ویرایش">✏️ ویرایش</button>` : ''}
+                    ${activeFolder ? `<button type="button" class="wf-active-link" data-wf-open="${esc(activeFolder.id)}">باز کردن ↗</button>` : ''}
+                    ${activeFolder ? `<button type="button" class="wf-active-clear" data-wf-del="${esc(activeFolder.id)}" title="حذف پوشه">🗑 حذف</button>` : ''}
+                    <button type="button" class="wf-active-clear" data-wf-clear>✕ همه لغات</button>
+                  </div>
+                </div>`;
+            })() : '';
+
+            wrap.innerHTML = `
+              <div class="wf-strip-head">
+                <span class="wf-strip-title">پوشه‌ها <span class="wf-total-num">${folders.length}</span></span>
+                <div class="wf-strip-head-actions">
+                  <button type="button" class="wf-head-btn wf-select-toggle${wordSelectMode ? ' is-active' : ''}" data-wf-toggle-select>${wordSelectMode ? `✓ پایان انتخاب${selectedWordIds.size ? ` (${selectedWordIds.size})` : ''}` : '☑️ انتخاب چندتایی'}</button>
+                  <button type="button" class="wf-head-btn" data-wf-open-manager>🔍 همه / مدیریت</button>
+                  ${activeWordFolderFilter !== 'all' ? `<button type="button" class="wf-head-btn is-clear" data-wf-clear>✕ لغو فیلتر</button>` : ''}
+                  <button type="button" class="wf-head-btn" data-wf-new-folder>＋ جدید</button>
+                </div>
+              </div>
+              <div class="wf-strip-scroll" role="tablist" aria-label="فیلتر بر اساس پوشه">
+                ${folderCardsHtml}
+                ${moreCardHtml}
+                <button type="button" class="wf-card wf-card-meta${activeWordFolderFilter === 'any' ? ' active' : ''}" data-wf-select="any" style="--wf-color:#6366f1;" aria-pressed="${activeWordFolderFilter === 'any'}">
+                  <span class="wf-color-bar"></span>
+                  <span class="wf-text">
+                    <span class="wf-name">ذخیره‌شده</span>
+                    <span class="wf-meta">${anyCount} لغت</span>
+                  </span>
+                </button>
+                <button type="button" class="wf-card wf-card-meta${activeWordFolderFilter === 'none' ? ' active' : ''}" data-wf-select="none" style="--wf-color:#64748b;" aria-pressed="${activeWordFolderFilter === 'none'}">
+                  <span class="wf-color-bar"></span>
+                  <span class="wf-text">
+                    <span class="wf-name">بدون پوشه</span>
+                    <span class="wf-meta">${noneCount} لغت</span>
+                  </span>
+                </button>
+              </div>
+              ${activeBarHtml}
+            `;
+
+            wrap.querySelectorAll('[data-wf-select]').forEach(btn => {
+                btn.addEventListener('click', () => setWordFolderFilter(btn.dataset.wfSelect));
+            });
+            wrap.querySelectorAll('[data-wf-clear]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    activeWordFolderFilter = 'all';
+                    renderWordTable();
+                    renderCards();
+                });
+            });
+            wrap.querySelectorAll('[data-wf-open]').forEach(btn => {
+                btn.addEventListener('click', () => openFolderFromFilter(btn.dataset.wfOpen));
+            });
+            wrap.querySelectorAll('[data-wf-pin]').forEach(btn => {
+                btn.addEventListener('click', () => togglePinCustomFolder(btn.dataset.wfPin));
+            });
+            wrap.querySelectorAll('[data-wf-edit]').forEach(btn => {
+                btn.addEventListener('click', () => openCustomFolderModal(btn.dataset.wfEdit));
+            });
+            wrap.querySelectorAll('[data-wf-del]').forEach(btn => {
+                btn.addEventListener('click', () => deleteCustomFolderWithConfirm(btn.dataset.wfDel));
+            });
+            wrap.querySelectorAll('[data-wf-new-folder]').forEach(btn => {
+                btn.addEventListener('click', () => openCustomFolderModal());
+            });
+            wrap.querySelectorAll('[data-wf-open-manager]').forEach(btn => {
+                btn.addEventListener('click', () => openFolderManagerModal());
+            });
+            wrap.querySelectorAll('[data-wf-toggle-select]').forEach(btn => {
+                btn.addEventListener('click', () => toggleWordSelectMode());
+            });
+        });
+    }
+
     function renderWordTable() {
+        syncWordSelectLesson();
+        const allWords = getWords();
+        const idx = buildWordFolderIndex();
+        const folderMetaMap = getFolderMetaMap();
+        const counts = computeLessonWordCountsByFolder(allWords, idx);
+        populateWordFolderFilters(idx, counts);
+
         const search = (document.getElementById('searchBox')?.value || '').trim();
         const filter = document.getElementById('filterStatus')?.value || 'all';
         const artFilter = document.getElementById('filterArticle')?.value || 'all';
         const specialFilter = document.getElementById('filterSpecial')?.value || 'all';
+        const folderFilter = activeWordFolderFilter;
 
-        const allWords = getWords();
         const heartCount = allWords.filter(w => w.heart).length;
         const starCount = allWords.filter(w => w.star).length;
         const fireCount = allWords.filter(w => w.fire).length;
@@ -1939,32 +2596,46 @@
         if (specialFilter === 'heart') words = words.filter(w => w.heart);
         else if (specialFilter === 'star') words = words.filter(w => w.star);
         else if (specialFilter === 'fire') words = words.filter(w => w.fire);
+        if (folderFilter !== 'all') words = words.filter(w => wordMatchesFolderFilterFast(w, folderFilter, idx));
 
+        lastFilteredListWords = words.slice();
         const cont = document.getElementById('wordTableContainer');
         if (!cont) return;
         vspState.listWords = words.slice();
         if (!words.length) {
-            cont.innerHTML = `<div class="empty">${allWords.length ? 'نتیجه‌ای پیدا نشد' : 'هنوز کلمه‌ای نداری.'}</div>`;
+            if (!renderFolderEmptyState(cont)) {
+                cont.innerHTML = `<div class="empty">${allWords.length ? 'نتیجه‌ای پیدا نشد' : 'هنوز کلمه‌ای نداری.'}</div>`;
+            }
             updateVocabPlayerVisibility();
+            updateWordBulkBar();
             return;
         }
 
+        const allVisSelected = wordSelectMode && words.length > 0 && words.every(w => selectedWordIds.has(w.id));
         const rows = words.map(w => {
             const wordFull = getFullGermanWord(w);
             const wordSpeak = `<button class="speak-btn" data-word-speak="${esc(wordFull)}" title="تلفظ">🔊</button>`;
+            const isSel = wordSelectMode && selectedWordIds.has(w.id);
             let rowClass = '';
             if (w.fire) rowClass = 'word-row-fire';
             else if (w.star) rowClass = 'word-row-star';
             else if (w.heart) rowClass = 'word-row-heart';
+            if (isSel) rowClass += ' is-selected';
 
             let marksHtml = '';
             if (w.heart) marksHtml += '<span class="row-mark row-mark-heart">❤️</span>';
             if (w.star) marksHtml += '<span class="row-mark row-mark-star">⭐</span>';
             if (w.fire) marksHtml += '<span class="row-mark row-mark-fire">🔥</span>';
-            const fCount = getFolderCountForItem({ type: 'word', refId: w.id, de: wordFull });
-            const folderBtn = `<button type="button" class="row-folder-btn ${fCount > 0 ? 'has-folders' : ''}" data-row-folder="${esc(w.id)}" title="ذخیره">${bookmarkIconSvg(fCount > 0, 14)}${fCount > 0 ? `<span class="bm-count">${fCount}</span>` : ''}</button>`;
+            const fids = getWordFolderIdsFast(w, idx);
+            const bmInfo = getBookmarkInfoFromIds(fids, folderMetaMap, folderFilter);
+            const fCount = bmInfo.count;
+            const folderBtn = `<button type="button" class="row-folder-btn ${fCount > 0 ? 'has-folders' : ''}" data-row-folder="${esc(w.id)}" title="${esc(bmInfo.title)}"${bmInfo.styleAttr}>${bookmarkIconSvg(fCount > 0, 14)}${fCount > 0 ? `<span class="bm-count">${fCount}</span>` : ''}</button>`;
+            const checkCell = wordSelectMode
+                ? `<td class="sel-cell"><input type="checkbox" class="wb-check" data-row-check="${esc(w.id)}" ${isSel ? 'checked' : ''} aria-label="انتخاب ${esc(w.de)}"></td>`
+                : '';
 
             return `<tr data-id="${w.id}" class="${rowClass}">
+      ${checkCell}
       <td class="de">${esc(w.de)}</td>
       <td class="sound-cell">${wordSpeak}</td>
       <td class="art ${articleClass(w.art)}">${esc(w.art || '–')}</td>
@@ -1977,8 +2648,9 @@
     </tr>`;
         }).join('');
 
-        cont.innerHTML = `<div class="table-wrap"><table>
+        cont.innerHTML = `<div class="table-wrap"><table class="${wordSelectMode ? 'is-select-mode' : ''}">
     <thead><tr>
+      ${wordSelectMode ? `<th class="sel-col"><input type="checkbox" class="wb-check" id="listSelectAllCheck" ${allVisSelected ? 'checked' : ''} aria-label="انتخاب همه"></th>` : ''}
       <th>Deutsch</th>
       <th class="sound-col">🔊</th>
       <th>Artikel</th>
@@ -1988,6 +2660,26 @@
     <tbody>${rows}</tbody>
   </table></div>`;
 
+        cont.querySelector('#listSelectAllCheck')?.addEventListener('change', e => {
+            if (e.target.checked) words.forEach(w => selectedWordIds.add(w.id));
+            else words.forEach(w => selectedWordIds.delete(w.id));
+            renderWordTable();
+            renderCards();
+        });
+        cont.querySelectorAll('[data-row-check]').forEach(cb => {
+            cb.addEventListener('click', e => {
+                e.stopPropagation();
+                const id = cb.dataset.rowCheck;
+                if (cb.checked) selectedWordIds.add(id);
+                else selectedWordIds.delete(id);
+                cb.closest('tr')?.classList.toggle('is-selected', cb.checked);
+                const headCb = cont.querySelector('#listSelectAllCheck');
+                if (headCb) headCb.checked = words.length > 0 && words.every(w => selectedWordIds.has(w.id));
+                updateWordBulkBar();
+                populateWordFolderFilters(idx, counts);
+            });
+        });
+
         cont.querySelectorAll('[data-word-speak]').forEach(btn => {
             btn.addEventListener('click', e => { e.stopPropagation(); speakTTS(btn.dataset.wordSpeak); });
         });
@@ -1995,7 +2687,7 @@
             btn.addEventListener('click', e => {
                 e.stopPropagation();
                 const w = getWords().find(x => x.id === btn.dataset.rowFolder);
-                if (w) openSaveSheetForWord(w, () => renderWordTable());
+                if (w) openSaveSheetForWord(w, () => { renderWordTable(); renderCards(); });
             });
         });
 
@@ -2003,7 +2695,21 @@
             let lastClick = 0;
             let clickTimer = null;
             tr.addEventListener('click', e => {
-                if (e.target.closest('button')) return;
+                if (e.target.closest('button') || e.target.closest('input')) return;
+                if (wordSelectMode) {
+                    const id = tr.dataset.id;
+                    const nowSel = !selectedWordIds.has(id);
+                    if (nowSel) selectedWordIds.add(id);
+                    else selectedWordIds.delete(id);
+                    tr.classList.toggle('is-selected', nowSel);
+                    const cb = tr.querySelector('[data-row-check]');
+                    if (cb) cb.checked = nowSel;
+                    const headCb = cont.querySelector('#listSelectAllCheck');
+                    if (headCb) headCb.checked = words.length > 0 && words.every(w => selectedWordIds.has(w.id));
+                    updateWordBulkBar();
+                    populateWordFolderFilters(idx, counts);
+                    return;
+                }
                 const now = Date.now();
                 if (now - lastClick < 350) {
                     if (clickTimer) { clearTimeout(clickTimer); clickTimer = null; }
@@ -2021,6 +2727,7 @@
             });
         });
         syncVocabPlayerQueueAfterRender('list');
+        updateWordBulkBar();
     }
 
     // ═══════════════════════════════════════════════════════════════════
@@ -2029,11 +2736,19 @@
     function renderCards() {
         const container = document.getElementById('cardsContainer');
         if (!container) return;
+        syncWordSelectLesson();
+        const allWords = getWords();
+        const idx = buildWordFolderIndex();
+        const folderMetaMap = getFolderMetaMap();
+        const counts = computeLessonWordCountsByFolder(allWords, idx);
+        populateWordFolderFilters(idx, counts);
+
         const search = (document.getElementById('cardSearch')?.value || '').trim();
         const filter = document.getElementById('cardFilter')?.value || 'all';
         const artFilter = (document.getElementById('cardArticleFilter')?.value) || 'all';
         const specialFilter = (document.getElementById('cardSpecialFilter')?.value) || 'all';
-        let words = getWords().slice();
+        const folderFilter = activeWordFolderFilter;
+        let words = allWords.slice();
         if (search) words = words.filter(w => wordMatchesSearch(w, search));
         if (filter === 'has-example') words = words.filter(w => w.ex);
         else if (filter === 'no-example') words = words.filter(w => !w.ex);
@@ -2046,16 +2761,21 @@
         if (specialFilter === 'heart') words = words.filter(w => w.heart);
         else if (specialFilter === 'star') words = words.filter(w => w.star);
         else if (specialFilter === 'fire') words = words.filter(w => w.fire);
+        if (folderFilter !== 'all') words = words.filter(w => wordMatchesFolderFilterFast(w, folderFilter, idx));
         if (cardSortMode === 'alpha') words.sort((a, b) => a.de.localeCompare(b.de, 'de'));
         else if (cardSortMode === 'random') words = shuffle(words);
         else if (cardSortMode === 'status') {
             const order = { bad: 0, new: 1, learning: 2, good: 3 };
             words.sort((a, b) => (order[normalizeStatus(a)] || 0) - (order[normalizeStatus(b)] || 0));
         }
+        lastFilteredCardWords = words.slice();
         vspState.cardWords = words.slice();
         if (!words.length) {
-            container.innerHTML = `<div class="empty">${getWords().length ? 'نتیجه‌ای پیدا نشد' : 'هنوز کلمه‌ای نداری'}</div>`;
+            if (!renderFolderEmptyState(container)) {
+                container.innerHTML = `<div class="empty">${allWords.length ? 'نتیجه‌ای پیدا نشد' : 'هنوز کلمه‌ای نداری'}</div>`;
+            }
             updateVocabPlayerVisibility();
+            updateWordBulkBar();
             return;
         }
 
@@ -2066,6 +2786,7 @@
             const artClass = articleClass(w.art);
             const wt = getWordType(w);
             const wordFull = getFullGermanWord(w);
+            const isSel = wordSelectMode && selectedWordIds.has(w.id);
             const allExamples = buildExamplesForCard(w);
             const displayExamples = allExamples.slice(0, 2);
             const totalExamples = allExamples.length;
@@ -2099,7 +2820,7 @@
             else if (art === 'Adj' || art === 'Adv') { artBg = 'rgba(251,191,36,0.22)'; artColor = '#fbbf24'; }
 
             const hasForms = w.forms && Object.keys(w.forms).some(k => w.forms[k] && String(w.forms[k]).trim());
-            const hasAnyExtra = hasForms || totalExamples > 2 || (w.note && w.note.trim()) || (w.notes || []).length > 0;
+            const hasAnyExtra = hasForms || totalExamples > 2 || (w.note && w.note.trim()) || (w.notes || []).length > 0 || (w.commonMistakes || []).length > 0 || (w.contextExamples || []).length > 0 || (w.collocations || []).length > 0 || (w.synonyms || []).length > 0 || (w.related || []).length > 0;
 
             const fireParticles = w.fire ? `
         <div class="fire-particles fire-particles-soft">
@@ -2116,11 +2837,18 @@
         </div>` : '';
 
             const markClass = w.fire ? 'card-fire-soft' : (w.star ? 'card-star-soft' : (w.heart ? 'card-heart-soft' : ''));
+            const fids = getWordFolderIdsFast(w, idx);
+            const bmInfo = getBookmarkInfoFromIds(fids, folderMetaMap, folderFilter);
+            const fc = bmInfo.count;
+            const checkBtn = wordSelectMode
+                ? `<label class="wc-sel-wrap" onclick="event.stopPropagation()"><input type="checkbox" class="wb-check" data-card-check="${esc(w.id)}" ${isSel ? 'checked' : ''} aria-label="انتخاب ${esc(w.de)}"></label>`
+                : '';
 
-            return `<div class="word-card status-${st} ${markClass}" data-card-id="${w.id}">
+            return `<div class="word-card status-${st} ${markClass}${wordSelectMode ? ' is-select-mode' : ''}${isSel ? ' is-selected' : ''}" data-card-id="${w.id}">
       ${fireParticles}
       <div class="word-card-header">
         <div class="word-card-title">
+          ${checkBtn}
           ${art ? `<span class="word-card-art ${artClass}" style="font-size:15px;font-weight:900;padding:4px 10px;background:${artBg};color:${artColor};border-radius:8px;display:inline-block;margin-right:4px;line-height:1.3;">${esc(art)}</span>` : ''}
           <span class="word-card-de">${esc(w.de)}</span>
           ${germanSpeakBtn(wordFull, { size: 'sm', title: 'پخش تلفظ آلمانی' })}
@@ -2129,13 +2857,11 @@
           <button class="word-mark-btn-lg ${w.heart ? 'active-heart' : ''}" data-mark-heart="${w.id}" title="موردعلاقه">${w.heart ? '❤️' : '🤍'}</button>
           <button class="word-mark-btn-lg ${w.star ? 'active-star' : ''}" data-mark-star="${w.id}" title="مهم">${w.star ? '⭐' : '☆'}</button>
           <button class="word-mark-btn-lg ${w.fire ? 'active-fire' : ''}" data-mark-fire="${w.id}" title="خیلی مهم">🔥</button>
-          ${(() => {
-              const fc = getFolderCountForItem({ type: 'word', refId: w.id, de: wordFull });
-              return `<button type="button" class="word-mark-btn-lg word-folder-btn ${fc > 0 ? 'has-folders' : ''}" data-card-folder="${w.id}" title="ذخیره">${bookmarkIconSvg(fc > 0, 16)}${fc > 0 ? `<span class="sentence-save-badge">${fc}</span>` : ''}</button>`;
-          })()}
+          <button type="button" class="word-mark-btn-lg word-folder-btn ${fc > 0 ? 'has-folders' : ''}" data-card-folder="${w.id}" title="${esc(bmInfo.title)}"${bmInfo.styleAttr}>${bookmarkIconSvg(fc > 0, 16)}${fc > 0 ? `<span class="sentence-save-badge">${fc}</span>` : ''}</button>
           ${hasAnyExtra ? `<button class="word-more-btn" data-card-more="${w.id}" title="مشاهده همه مثال‌ها و جزئیات">⋮</button>` : ''}
         </div>
       </div>
+      ${w.ipa ? `<div class="word-card-ipa" dir="ltr">/${esc(w.ipa)}/</div>` : ''}
       ${w.plural && w.plural !== '–' ? `<div class="word-card-plural-line"><span>📚 جمع:</span> <span class="pl-value">${esc(w.plural)}</span>${germanSpeakBtn(w.plural, { size: 'sm', title: 'پخش جمع' })}</div>` : ''}
       <div class="word-card-fa">${esc(w.fa)}</div>
       <div class="word-card-examples-list">
@@ -2155,11 +2881,34 @@
         }).join('');
         container.innerHTML = `<div class="cards-grid">${cardsHtml}</div>`;
 
+        container.querySelectorAll('[data-card-check]').forEach(cb => {
+            cb.addEventListener('change', () => {
+                const id = cb.dataset.cardCheck;
+                if (cb.checked) selectedWordIds.add(id);
+                else selectedWordIds.delete(id);
+                cb.closest('.word-card')?.classList.toggle('is-selected', cb.checked);
+                updateWordBulkBar();
+                populateWordFolderFilters(idx, counts);
+            });
+        });
+
         container.querySelectorAll('.word-card').forEach(card => {
             let lastClick = 0;
             let clickTimer = null;
             card.addEventListener('click', e => {
-                if (e.target.closest('button')) return;
+                if (e.target.closest('button') || e.target.closest('input') || e.target.closest('label.wc-sel-wrap')) return;
+                if (wordSelectMode) {
+                    const id = card.dataset.cardId;
+                    const nowSel = !selectedWordIds.has(id);
+                    if (nowSel) selectedWordIds.add(id);
+                    else selectedWordIds.delete(id);
+                    card.classList.toggle('is-selected', nowSel);
+                    const cb = card.querySelector('[data-card-check]');
+                    if (cb) cb.checked = nowSel;
+                    updateWordBulkBar();
+                    populateWordFolderFilters(idx, counts);
+                    return;
+                }
                 if (e.target.closest('.clickable-word')) return;
                 const now = Date.now();
                 if (now - lastClick < 350) {
@@ -2204,13 +2953,14 @@
                 e.stopPropagation();
                 const w = getWords().find(x => x.id === btn.dataset.cardFolder);
                 if (!w) return;
-                openSaveSheetForWord(w, () => renderCards());
+                openSaveSheetForWord(w, () => { renderCards(); renderWordTable(); });
             });
         });
         wireClickableWords(container);
         syncVocabPlayerQueueAfterRender('cards');
         wireSentenceAudio(container);
         wireGermanSpeakButtons(container);
+        updateWordBulkBar();
     }
 
     // ═══════════════════════════════════════════════════════════════════
@@ -3744,7 +4494,8 @@
         const saveItemPayload = w
             ? { type: 'word', refId: w.id, de: infinitive }
             : { type: 'word', refId: 'verb_' + normalizeVerbSentenceKey(infinitive), de: infinitive };
-        const folderCount = getFolderCountForItem(saveItemPayload);
+        const vvBmInfo = getBookmarkInfoForItem(saveItemPayload, activeWordFolderFilter);
+        const folderCount = vvBmInfo.count;
 
         let html = `
     <button class="word-view-close" id="vvClose">✕</button>
@@ -3777,7 +4528,7 @@
       ` : ''}
     </div>
     <div class="word-view-media-row">
-      <button class="btn btn-sm wv-save-btn" id="vvFolder" style="background:var(--primary,#6366f1);color:#fff;display:inline-flex;align-items:center;gap:5px;">${bookmarkIconSvg(folderCount > 0, 15)} ذخیره (${folderCount})</button>
+      <button class="btn btn-sm wv-save-btn${folderCount > 0 ? ' has-folders' : ''}" id="vvFolder" title="${esc(vvBmInfo.title)}"${vvBmInfo.styleAttr}>${bookmarkIconSvg(folderCount > 0, 15)} ذخیره (${folderCount})</button>
       ${w ? `<button class="btn btn-sm" id="vvAddVideo" style="background:var(--info);color:#fff;">🎬 ویدیو (${(w.videos || []).length})</button>
       <button class="btn btn-sm" id="vvAddAudio" style="background:var(--purple);color:#fff;">🎙 آدیو (${(w.audios || []).length})</button>` : ''}
     </div>`;
@@ -3926,8 +4677,13 @@
         document.getElementById('vvFolder')?.addEventListener('click', () => {
             const onSaved = () => {
                 const btn = document.getElementById('vvFolder');
-                const fc = getFolderCountForItem(saveItemPayload);
-                if (btn) btn.innerHTML = `${bookmarkIconSvg(fc > 0, 15)} ذخیره (${fc})`;
+                const info = getBookmarkInfoForItem(saveItemPayload, activeWordFolderFilter);
+                const fc = info.count;
+                if (btn) {
+                    btn.classList.toggle('has-folders', fc > 0);
+                    applyBookmarkColorStyle(btn, info);
+                    btn.innerHTML = `${bookmarkIconSvg(fc > 0, 15)} ذخیره (${fc})`;
+                }
                 renderWordTable();
                 renderCards();
             };
@@ -4212,7 +4968,7 @@
 
     // file 3-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
     // ═══════════════════════════════════════════════════════════════════
-    // SENTENCE WITH AUDIO (Compact Mobile-first: 🔊 + 🔖 Save/Actions Sheet)
+    // SENTENCE WITH AUDIO (🔊 + 📖 Grammar/Word-by-Word + 🔖 Save/Actions Sheet)
     // ═══════════════════════════════════════════════════════════════════
     const _sentMetaRegistry = new Map();
     let _sentMetaSeq = 0;
@@ -4227,16 +4983,166 @@
         return key;
     }
 
-    function buildSentenceMetaBadges(sentenceObj, itemInfo) {
+    function sentenceHasRichGrammar(sent) {
+        if (!sent || typeof sent !== 'object') return false;
+        return (Array.isArray(sent.wordByWord) && sent.wordByWord.length > 0)
+            || !!sent.structure
+            || (Array.isArray(sent.grammarPoints) && sent.grammarPoints.length > 0)
+            || !!sent.grammarLevel
+            || !!sent.lessonIntroduced;
+    }
+
+    function _normalizeSentenceMatchText(str) {
+        return String(str || '').trim().replace(/\s+/g, ' ').toLowerCase();
+    }
+
+    function findSentenceObjectForExplain(sentenceDe, providedObj, preferredLessonId) {
+        if (providedObj && sentenceHasRichGrammar(providedObj)) {
+            const book = getBook();
+            let ownerLesson = null;
+            if (book && providedObj.id) {
+                ownerLesson = (book.lessons || []).find(l =>
+                    (l.stories || []).some(s => (s.sentences || []).some(x => x.id === providedObj.id)) ||
+                    (l.dialogues || []).some(d => (d.lines || []).some(x => x.id === providedObj.id)) ||
+                    (l.chats || []).some(c => (c.lines || []).some(x => x.id === providedObj.id)) ||
+                    (l.grammar || []).some(g => (g.examples || []).some(x => x.id === providedObj.id))
+                ) || null;
+            }
+            return { sentenceObj: providedObj, ownerLesson: ownerLesson || getLesson() };
+        }
+
+        const normDe = _normalizeSentenceMatchText(sentenceDe);
+        const targetId = providedObj && providedObj.id ? String(providedObj.id) : '';
+        const book = getBook();
+        const activeLesson = getLesson();
+        const orderedLessons = [];
+        const seenLessons = new Set();
+        const pushLesson = l => {
+            if (l && l.id && !seenLessons.has(l.id)) {
+                seenLessons.add(l.id);
+                orderedLessons.push(l);
+            }
+        };
+        if (book && preferredLessonId) {
+            pushLesson((book.lessons || []).find(l => l.id === preferredLessonId));
+        }
+        pushLesson(activeLesson);
+        if (book && Array.isArray(book.lessons)) {
+            book.lessons.forEach(pushLesson);
+        }
+
+        let fallbackMatch = null;
+        for (const l of orderedLessons) {
+            const all = [];
+            (l.stories || []).forEach(s => (s.sentences || []).forEach(x => all.push(x)));
+            (l.dialogues || []).forEach(d => (d.lines || []).forEach(x => all.push(x)));
+            (l.chats || []).forEach(c => (c.lines || []).forEach(x => all.push(x)));
+            (l.grammar || []).forEach(g => (g.examples || []).forEach(x => all.push(x)));
+
+            if (targetId) {
+                const byId = all.find(x => x && x.id === targetId);
+                if (byId && sentenceHasRichGrammar(byId)) return { sentenceObj: byId, ownerLesson: l };
+                if (byId && !fallbackMatch) fallbackMatch = { sentenceObj: byId, ownerLesson: l };
+            }
+            if (normDe) {
+                const richByDe = all.find(x => x && _normalizeSentenceMatchText(x.de) === normDe && sentenceHasRichGrammar(x));
+                if (richByDe) return { sentenceObj: richByDe, ownerLesson: l };
+                if (!fallbackMatch) {
+                    const anyByDe = all.find(x => x && _normalizeSentenceMatchText(x.de) === normDe);
+                    if (anyByDe) fallbackMatch = { sentenceObj: anyByDe, ownerLesson: l };
+                }
+            }
+        }
+        if (fallbackMatch) return fallbackMatch;
+        return { sentenceObj: providedObj || null, ownerLesson: activeLesson };
+    }
+
+    function inferWordByWordType(item) {
+        if (!item) return 'other';
+        if (item.type) return item.type;
+        const role = String(item.role || '').toLowerCase();
+        if (!role) return 'other';
+        if (/hilfsverb|modalverb|partizip|verb|فعل/.test(role)) return 'verb';
+        if (/präfix|prefix|پیشوند/.test(role)) return 'prefix';
+        if (/possessivartikel|artikel|حرف تعریف/.test(role)) return 'article';
+        if (/pronomen|ضمیر/.test(role)) return 'pronoun';
+        if (/präposition|preposition|حرف اضافه/.test(role)) return 'prep';
+        if (/konjunktion|conjunction|حرف ربط/.test(role)) return 'conj';
+        if (/adjektiv|adverb|صفت|قید/.test(role)) return 'adj';
+        if (/nomen|substantiv|subjekt|objekt|اسم|فاعل|مفعول/.test(role)) return 'noun';
+        return 'other';
+    }
+
+    function resolveGrammarById(gid, preferredLesson) {
+        if (!gid) return null;
+        if (preferredLesson && Array.isArray(preferredLesson.grammar)) {
+            const hit = preferredLesson.grammar.find(g => g.id === gid);
+            if (hit) return { grammar: hit, lesson: preferredLesson };
+        }
+        const activeLesson = getLesson();
+        if (activeLesson && activeLesson !== preferredLesson && Array.isArray(activeLesson.grammar)) {
+            const hit = activeLesson.grammar.find(g => g.id === gid);
+            if (hit) return { grammar: hit, lesson: activeLesson };
+        }
+        const book = getBook();
+        if (book && Array.isArray(book.lessons)) {
+            for (const l of book.lessons) {
+                if (Array.isArray(l.grammar)) {
+                    const hit = l.grammar.find(g => g.id === gid);
+                    if (hit) return { grammar: hit, lesson: l };
+                }
+            }
+        }
+        return null;
+    }
+
+    function _slugifyGermanForMatch(str) {
+        return String(str || '')
+            .toLowerCase()
+            .replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-+|-+$/g, '');
+    }
+
+    function resolveWordById(wid, allWords) {
+        if (!wid || !Array.isArray(allWords)) return null;
+        const rawId = String(wid);
+        let found = allWords.find(w => w.id === rawId);
+        if (found) return found;
+        // Fixes mismatches like w13-prep-in -> w13-in
+        const strippedPrep = rawId.replace(/-prep-/g, '-');
+        if (strippedPrep !== rawId) {
+            found = allWords.find(w => w.id === strippedPrep);
+            if (found) return found;
+        }
+        // Fallback: match slug against word.de (handles w13-familie, typos like w13-beiden -> w13-bieden)
+        const slug = strippedPrep.replace(/^w\d+-/, '');
+        if (slug) {
+            found = allWords.find(w => _slugifyGermanForMatch(w.de) === slug);
+            if (found) return found;
+        }
+        return null;
+    }
+
+    function buildSentenceMetaBadges(sentenceObj, itemInfo, metaKey) {
         const badges = [];
         if (sentenceObj) {
             if (sentenceObj.heart) badges.push(`<span class="sentence-mini-badge is-mark-heart">❤️</span>`);
             if (sentenceObj.star) badges.push(`<span class="sentence-mini-badge is-mark-star">⭐</span>`);
             if (sentenceObj.fire) badges.push(`<span class="sentence-mini-badge is-mark-fire">🔥</span>`);
+            if (sentenceHasRichGrammar(sentenceObj)) {
+                const wCount = Array.isArray(sentenceObj.wordByWord) ? sentenceObj.wordByWord.length : 0;
+                const gCount = Array.isArray(sentenceObj.grammarPoints) ? sentenceObj.grammarPoints.length : 0;
+                const parts = [];
+                if (wCount) parts.push(`${wCount} کلمه`);
+                if (gCount) parts.push(`${gCount} نکته`);
+                const label = parts.length ? `📖 تحلیل (${parts.join(' · ')})` : '📖 تحلیل کامل';
+                badges.push(`<button type="button" class="sentence-mini-badge is-grammar-rich" ${metaKey ? `data-sentence-grammar="${esc(metaKey)}"` : ''} title="باز کردن ترجمه کلمه‌به‌کلمه و نکات گرامری">${esc(label)}</button>`);
+            }
         }
         const matchedFolders = getFoldersContainingItem(itemInfo);
         matchedFolders.slice(0, 2).forEach(f => {
-            badges.push(`<span class="sentence-mini-badge" style="border-color:${esc(safeCoverColor(f.color))}55;">${esc(f.emoji && f.emoji !== '📁' ? f.emoji : '🔖')} ${esc(f.name)}</span>`);
+            badges.push(`<span class="sentence-mini-badge" style="border-color:${esc(safeCoverColor(f.color))}66;"><span class="cf-color-dot inline" style="--cf-color:${esc(safeCoverColor(f.color))};"></span> ${esc(f.name)}</span>`);
         });
         if (matchedFolders.length > 2) {
             badges.push(`<span class="sentence-mini-badge">+${matchedFolders.length - 2}</span>`);
@@ -4249,24 +5155,35 @@
         const showAudio = options.showAudio !== false;
         const showGrammar = options.showGrammar !== false;
         const showMarks = options.showMarks !== false;
-        const sentenceObj = options.sentenceObj || null;
+        const rawSentenceObj = options.sentenceObj || null;
         const extraClass = options.className || '';
         const highlighted = highlightClickableWords(sentenceDe);
         const lessonNow = getLesson();
+        const preferredLessonId = options.lessonId || (lessonNow ? lessonNow.id : '');
+
+        // Automatically link to rich analyzed sentenceObj if it exists anywhere in the book
+        const resolved = (rawSentenceObj && sentenceHasRichGrammar(rawSentenceObj))
+            ? { sentenceObj: rawSentenceObj, ownerLesson: lessonNow }
+            : (sentenceDe && String(sentenceDe).trim()
+                ? findSentenceObjectForExplain(sentenceDe, rawSentenceObj, preferredLessonId)
+                : { sentenceObj: rawSentenceObj, ownerLesson: lessonNow });
+        const sentenceObj = resolved.sentenceObj || rawSentenceObj;
+        const hasRichGrammar = sentenceHasRichGrammar(sentenceObj);
 
         const itemInfo = {
             type: options.itemType || (sentenceObj ? 'sentence' : 'example'),
             refId: (sentenceObj && sentenceObj.id) || options.refId || '',
             bookId: state.activeBookId || '',
-            lessonId: options.lessonId || (lessonNow ? lessonNow.id : ''),
-            lessonTitle: options.lessonTitle || (lessonNow ? lessonNow.title : ''),
+            lessonId: (resolved.ownerLesson && resolved.ownerLesson.id) || preferredLessonId,
+            lessonTitle: (resolved.ownerLesson && resolved.ownerLesson.title) || options.lessonTitle || (lessonNow ? lessonNow.title : ''),
             source: options.sourceLabel || (sentenceObj ? 'جمله' : 'مثال'),
             de: String(sentenceDe || '').trim(),
             fa: String(sentenceFa || '').trim(),
             audio: String(audioUrl || '').trim()
         };
 
-        const savedCount = getFolderCountForItem(itemInfo);
+        const sentBmInfo = getBookmarkInfoForItem(itemInfo, activeWordFolderFilter);
+        const savedCount = sentBmInfo.count;
         const hasMark = !!(sentenceObj && (sentenceObj.heart || sentenceObj.star || sentenceObj.fire));
         const hasSaved = savedCount > 0 || hasMark;
 
@@ -4287,15 +5204,22 @@
         ${hasAudio ? '🎵' : '🔊'}
       </button>`;
         }
+        if (showGrammar && sentenceDe && String(sentenceDe).trim()) {
+            actionBtns += `<button type="button" class="sentence-action-btn sentence-grammar-btn ${hasRichGrammar ? 'has-grammar' : ''}" 
+        data-sentence-grammar="${esc(metaKey)}" 
+        title="${hasRichGrammar ? 'تحلیل کامل جمله: کلمه‌به‌کلمه، ساختار و نکات گرامری' : 'ترجمه کلمه‌به‌کلمه و ساختار جمله'}">
+        📖
+      </button>`;
+        }
         if (sentenceDe && String(sentenceDe).trim()) {
-            actionBtns += `<button type="button" class="sentence-action-btn sentence-save-btn ${hasSaved ? 'has-saved' : ''}" 
+            actionBtns += `<button type="button" class="sentence-action-btn sentence-save-btn ${hasSaved ? 'has-saved' : ''}${savedCount > 0 ? ' has-folders' : ''}" 
         data-sentence-menu="${esc(metaKey)}" 
-        title="ذخیره و گزینه‌ها">
+        title="${esc(savedCount > 0 ? sentBmInfo.title : 'ذخیره و گزینه‌ها')}"${sentBmInfo.styleAttr}>
         ${bookmarkIconSvg(hasSaved, 15)}${savedCount > 0 ? `<span class="sentence-save-badge">${savedCount}</span>` : ''}
       </button>`;
         }
 
-        const badgesHtml = buildSentenceMetaBadges(sentenceObj, itemInfo);
+        const badgesHtml = buildSentenceMetaBadges(sentenceObj, itemInfo, metaKey);
 
         return `<div class="sentence-with-audio ${extraClass}" data-sentence-id="${sentenceObj ? esc(sentenceObj.id) : ''}" data-sent-meta-key="${esc(metaKey)}">
     <div class="sentence-de-row">
@@ -4311,19 +5235,26 @@
         if (!metaKey) return;
         const entry = _sentMetaRegistry.get(metaKey);
         if (!entry) return;
-        const savedCount = getFolderCountForItem(entry.item);
+        const sentBmInfo = getBookmarkInfoForItem(entry.item, activeWordFolderFilter);
+        const savedCount = sentBmInfo.count;
         const hasMark = !!(entry.sentenceObj && (entry.sentenceObj.heart || entry.sentenceObj.star || entry.sentenceObj.fire));
         const hasSaved = savedCount > 0 || hasMark;
         document.querySelectorAll(`[data-sent-meta-key="${metaKey}"]`).forEach(wrap => {
             const btn = wrap.querySelector('[data-sentence-menu]');
             if (btn) {
                 btn.classList.toggle('has-saved', hasSaved);
+                btn.classList.toggle('has-folders', savedCount > 0);
+                applyBookmarkColorStyle(btn, sentBmInfo);
+                if (savedCount === 0) btn.title = 'ذخیره و گزینه‌ها';
                 btn.innerHTML = `${bookmarkIconSvg(hasSaved, 15)}${savedCount > 0 ? `<span class="sentence-save-badge">${savedCount}</span>` : ''}`;
             }
             const oldBadges = wrap.querySelector('.sentence-meta-badges');
-            const html = buildSentenceMetaBadges(entry.sentenceObj, entry.item);
+            const html = buildSentenceMetaBadges(entry.sentenceObj, entry.item, metaKey);
             if (oldBadges) oldBadges.remove();
-            if (html) wrap.insertAdjacentHTML('beforeend', html);
+            if (html) {
+                wrap.insertAdjacentHTML('beforeend', html);
+                wireSentenceAudio(wrap);
+            }
         });
     }
 
@@ -4336,6 +5267,18 @@
                 e.stopPropagation();
                 e.preventDefault();
                 speak(btn.dataset.sentenceSpeak, btn.dataset.sentenceAudio);
+            });
+        });
+        container.querySelectorAll('[data-sentence-grammar]').forEach(btn => {
+            if (btn._wired) return;
+            btn._wired = true;
+            btn.addEventListener('click', e => {
+                e.stopPropagation();
+                e.preventDefault();
+                const key = btn.dataset.sentenceGrammar;
+                const entry = _sentMetaRegistry.get(key);
+                if (!entry) return;
+                openGrammarExplainModal(entry.item.de, entry.item.fa || '', entry.sentenceObj, entry.item.lessonId);
             });
         });
         container.querySelectorAll('[data-sentence-menu]').forEach(btn => {
@@ -4376,56 +5319,104 @@
     }
 
     // ═══════════════════════════════════════════════════════════════════
-    // GRAMMAR EXPLAIN MODAL — 📖 گرامر جمله
+    // GRAMMAR EXPLAIN MODAL — 📖 گرامر جمله و ترجمه کلمه‌به‌کلمه
     // ═══════════════════════════════════════════════════════════════════
-    function openGrammarExplainModal(sentenceDe, sentenceFa) {
+    function openGrammarExplainModal(sentenceDe, sentenceFa, providedSentenceObj, preferredLessonId) {
         const modal = document.getElementById('modalGrammarExplain');
         const content = document.getElementById('grammarExplainContent');
         if (!modal || !content) return;
 
-        let sentenceObj = null;
-        const lesson = getLesson();
-        if (lesson) {
-            const all = [];
-            (lesson.stories || []).forEach(s => (s.sentences || []).forEach(x => all.push(x)));
-            (lesson.dialogues || []).forEach(d => (d.lines || []).forEach(x => all.push(x)));
-            (lesson.chats || []).forEach(c => (c.lines || []).forEach(x => all.push(x)));
-            (lesson.grammar || []).forEach(g => (g.examples || []).forEach(x => all.push(x)));
-            sentenceObj = all.find(x => x.de === sentenceDe);
-        }
+        const { sentenceObj, ownerLesson } = findSentenceObjectForExplain(sentenceDe, providedSentenceObj, preferredLessonId);
+        const displayDe = String(sentenceDe || (sentenceObj && sentenceObj.de) || '').trim();
+        const displayFa = String(sentenceFa || (sentenceObj && sentenceObj.fa) || '').trim();
+        const displayAudio = (sentenceObj && sentenceObj.audio) ? sentenceObj.audio : '';
 
         let html = '';
 
         html += `<div class="gx-sentence-box">
-      <div class="gx-sentence-de">${germanSpeakBtn(sentenceDe, { size: 'md', title: 'پخش تلفظ' })} ${esc(sentenceDe)}</div>
-      ${sentenceFa ? `<div class="gx-sentence-fa">${esc(sentenceFa)}</div>` : ''}
+      ${sentenceObj && sentenceObj.speaker ? `<div class="gx-speaker-tag">👤 ${esc(sentenceObj.speaker)}</div>` : ''}
+      <div class="gx-sentence-de">${germanSpeakBtn(displayDe, { size: 'md', title: 'پخش تلفظ' })} ${esc(displayDe)}</div>
+      ${displayFa ? `<div class="gx-sentence-fa">${esc(displayFa)}</div>` : ''}
+      ${displayAudio ? `<div style="margin-top:8px;"><button type="button" class="btn btn-sm" id="gxPlaySentenceAudio">🎵 پخش صوت اصلی جمله</button></div>` : ''}
     </div>`;
 
-        html += `<div class="gx-section">
-      <div class="gx-section-title">🔤 ترجمه کلمه‌به‌کلمه</div>`;
-
+        const hasSavedWbw = !!(sentenceObj && Array.isArray(sentenceObj.wordByWord) && sentenceObj.wordByWord.length);
         let wordByWord = [];
-        if (sentenceObj && Array.isArray(sentenceObj.wordByWord) && sentenceObj.wordByWord.length) {
+        if (hasSavedWbw) {
             wordByWord = sentenceObj.wordByWord;
         } else {
-            const words = sentenceDe.split(/\s+/).filter(w => w);
-            const allWords = getWords();
+            const words = displayDe.split(/\s+/).filter(w => w);
+            const activeBook = getBook();
+            const allWords = [];
+            const seenWordIds = new Set();
+            const addWordsFrom = list => (list || []).forEach(x => {
+                if (x && x.id && !seenWordIds.has(x.id)) {
+                    seenWordIds.add(x.id);
+                    allWords.push(x);
+                }
+            });
+            addWordsFrom(ownerLesson ? ownerLesson.words : []);
+            addWordsFrom(getWords());
+            if (activeBook && Array.isArray(activeBook.lessons)) {
+                activeBook.lessons.forEach(l => addWordsFrom(l.words));
+            }
+            const allVerbs = [];
+            if (ownerLesson && Array.isArray(ownerLesson.verbs)) ownerLesson.verbs.forEach(v => allVerbs.push(v));
+            if (activeBook && Array.isArray(activeBook.lessons)) {
+                activeBook.lessons.forEach(l => (l.verbs || []).forEach(v => {
+                    if (!allVerbs.some(ev => ev.infinitive === v.infinitive)) allVerbs.push(v);
+                }));
+            }
+
             wordByWord = words.map(w => {
-                const clean = w.replace(/[.,!?;:()"'«»„“”–—]/g, '');
+                const clean = w.replace(/[.,!?;:()"'«»„“”–—\-]/g, '');
                 if (!clean) return { word: w, fa: '', type: 'punct' };
-                const found = allWords.find(x => x.de.toLowerCase() === clean.toLowerCase());
+                const cd = clean.toLowerCase();
+                // 1. Exact word match
+                const found = allWords.find(x => x.de.toLowerCase() === cd || (x.plural && x.plural !== '–' && x.plural.toLowerCase() === cd));
                 if (found) {
+                    const isPl = found.plural && found.plural !== '–' && found.plural.toLowerCase() === cd && found.de.toLowerCase() !== cd;
                     return {
                         word: w,
                         fa: found.fa,
-                        type: found.art === 'Verb' ? 'verb' : ['der', 'die', 'das'].includes(found.art) ? 'noun' : 'other',
-                        article: found.art !== '–' ? found.art : null
+                        type: found.art === 'Verb' ? 'verb' : ['der', 'die', 'das'].includes(found.art) ? 'noun' : (found.category === 'prep' ? 'prep' : found.category === 'adj' ? 'adj' : 'other'),
+                        article: found.art && found.art !== '–' ? found.art : null,
+                        form: isPl ? 'Plural (جمع)' : null
                     };
                 }
+                // 2. Match conjugated word.forms
+                const formWord = allWords.find(x => x.forms && Object.values(x.forms).some(fv => typeof fv === 'string' && fv.toLowerCase().split(/[\s/]+/).includes(cd)));
+                if (formWord) {
+                    const matchKey = Object.entries(formWord.forms).find(([, fv]) => typeof fv === 'string' && fv.toLowerCase().split(/[\s/]+/).includes(cd));
+                    return {
+                        word: w,
+                        fa: formWord.fa,
+                        type: 'verb',
+                        role: formWord.de,
+                        form: matchKey ? matchKey[0] : null
+                    };
+                }
+                // 3. Match lesson.verbs (infinitive / present / past / perfect)
+                for (const v of allVerbs) {
+                    if (v.infinitive && v.infinitive.toLowerCase() === cd) {
+                        return { word: w, fa: v.fa, type: 'verb', role: 'Verb' };
+                    }
+                    if (v.present) {
+                        const hit = Object.entries(v.present).find(([, fv]) => typeof fv === 'string' && fv.toLowerCase().split(/\s+/).includes(cd));
+                        if (hit) return { word: w, fa: v.fa, type: 'verb', role: `Verb (${v.infinitive})`, form: `Präsens: ${hit[0]}` };
+                    }
+                    if (v.past) {
+                        const hit = Object.entries(v.past).find(([, fv]) => typeof fv === 'string' && fv.toLowerCase().split(/\s+/).includes(cd));
+                        if (hit) return { word: w, fa: v.fa, type: 'verb', role: `Verb (${v.infinitive})`, form: `Präteritum: ${hit[0]}` };
+                    }
+                    if (v.perfect && v.perfect.toLowerCase().split(/\s+/).includes(cd)) {
+                        return { word: w, fa: v.fa, type: 'verb', role: `Verb (${v.infinitive})`, form: `Perfekt: ${v.perfect}` };
+                    }
+                }
+                // 4. Prefix fallback
                 const partial = allWords.find(x => {
                     const xd = x.de.toLowerCase();
-                    const cd = clean.toLowerCase();
-                    return xd.length >= 3 && (cd.startsWith(xd.slice(0, 4)) || xd.startsWith(cd.slice(0, 4)));
+                    return xd.length >= 4 && cd.length >= 4 && (cd.startsWith(xd.slice(0, 4)) || xd.startsWith(cd.slice(0, 4)));
                 });
                 if (partial) {
                     return { word: w, fa: partial.fa + ' (احتمالاً)', type: 'other' };
@@ -4434,15 +5425,32 @@
             });
         }
 
+        html += `<div class="gx-section">
+      <div class="gx-section-title">
+        <span>🔤 ترجمه کلمه‌به‌کلمه (${wordByWord.length} کلمه)</span>
+        <span class="gx-source-badge ${hasSavedWbw ? 'is-saved' : 'is-auto'}">${hasSavedWbw ? '✨ تحلیل ذخیره‌شده' : '🔍 جستجوی خودکار'}</span>
+      </div>`;
+
         html += `<div class="gx-word-list">`;
         wordByWord.forEach(item => {
-            const typeClass = item.type === 'verb' ? 'gx-verb' :
-                item.type === 'noun' ? 'gx-noun' :
-                    item.type === 'pronoun' ? 'gx-pronoun' :
-                        item.type === 'article' ? 'gx-article' :
-                            item.type === 'adj' ? 'gx-adj' : 'gx-other';
-            html += `<div class="gx-word-item ${typeClass}">
-        <div class="gx-word-de">${esc(item.word)}${item.article ? ` <span class="gx-article-badge">${esc(item.article)}</span>` : ''}</div>
+            const inferredType = inferWordByWordType(item);
+            const typeClass = inferredType === 'verb' ? 'gx-verb' :
+                inferredType === 'noun' ? 'gx-noun' :
+                    inferredType === 'pronoun' ? 'gx-pronoun' :
+                        inferredType === 'article' ? 'gx-article' :
+                            inferredType === 'prep' ? 'gx-prep' :
+                                inferredType === 'conj' ? 'gx-conj' :
+                                    inferredType === 'prefix' ? 'gx-prefix' :
+                                        inferredType === 'adj' ? 'gx-adj' : 'gx-other';
+            const cleanSpeakWord = String(item.word || '').replace(/[.,!?;:()"'«»„“”–—]/g, '').trim();
+            const fullSaveWord = (item.article ? item.article + ' ' : '') + cleanSpeakWord;
+            const wbwBmInfo = cleanSpeakWord ? getBookmarkInfoForItem({ type: 'word', refId: '', de: fullSaveWord }, activeWordFolderFilter) : { count: 0, color: '', styleAttr: '', title: 'ذخیره این لغت در پوشه' };
+            const wbwSavedCount = wbwBmInfo.count;
+            html += `<div class="gx-word-item ${typeClass}" ${cleanSpeakWord ? `data-gx-speak="${esc(cleanSpeakWord)}" title="برای شنیدن تلفظ کلیک کن"` : ''}>
+        <div class="gx-word-top-row">
+          <div class="gx-word-de">${esc(item.word)}${item.article ? ` <span class="gx-article-badge">${esc(item.article)}</span>` : ''}</div>
+          ${cleanSpeakWord ? `<button type="button" class="gx-word-save-btn${wbwSavedCount > 0 ? ' has-folders' : ''}" data-gx-save-idx="${wordByWord.indexOf(item)}" title="${esc(wbwSavedCount > 0 ? wbwBmInfo.title : 'ذخیره این لغت در پوشه')}"${wbwBmInfo.styleAttr}>${bookmarkIconSvg(wbwSavedCount > 0, 12)}${wbwSavedCount > 0 ? `<span class="bm-count">${wbwSavedCount}</span>` : ''}</button>` : ''}
+        </div>
         <div class="gx-word-fa">${formatBidiInline(item.fa || '—')}</div>
         ${item.role ? `<div class="gx-word-role" dir="${/[\u0600-\u06FF]/.test(item.role) ? 'auto' : 'ltr'}">${esc(item.role)}</div>` : ''}
         ${item.case ? `<div class="gx-word-case">${esc(item.case)}</div>` : ''}
@@ -4473,14 +5481,24 @@
         }
 
         if (sentenceObj && Array.isArray(sentenceObj.grammarPoints) && sentenceObj.grammarPoints.length) {
-            const lessonGrammar = lesson && Array.isArray(lesson.grammar) ? lesson.grammar : [];
             html += `<div class="gx-section">
-        <div class="gx-section-title">💡 نکات گرامری</div>
+        <div class="gx-section-title">💡 نکات گرامری (${sentenceObj.grammarPoints.length})</div>
         <ul class="gx-points-list">
           ${sentenceObj.grammarPoints.map(p => {
-              const gMatch = lessonGrammar.find(g => g.id === p);
-              if (gMatch) {
-                  return `<li class="gx-point-linked"><span class="gx-point-title">${formatBidiInline(gMatch.title)}</span>${gMatch.explanation ? `<div class="gx-point-desc">${formatBidiProse(gMatch.explanation)}</div>` : ''}</li>`;
+              const gHit = resolveGrammarById(p, ownerLesson);
+              if (gHit) {
+                  const gMatch = gHit.grammar;
+                  const gRules = Array.isArray(gMatch.rules) && gMatch.rules.length
+                      ? `<div class="gx-point-rules">${gMatch.rules.slice(0, 3).map(r => `<div class="gx-point-rule">• ${formatBidiInline(r)}</div>`).join('')}</div>`
+                      : '';
+                  return `<li class="gx-point-linked">
+                    <div class="gx-point-head">
+                      <span class="gx-point-title">${formatBidiInline(gMatch.title)}</span>
+                      <button type="button" class="gx-jump-grammar-btn" data-gx-open-grammar="${esc(gMatch.id)}" data-gx-open-lesson="${esc(gHit.lesson.id)}">باز کردن درس گرامر ↗</button>
+                    </div>
+                    ${gMatch.explanation ? `<div class="gx-point-desc">${formatBidiProse(gMatch.explanation)}</div>` : ''}
+                    ${gRules}
+                  </li>`;
               }
               return `<li>${formatBidiProse(p)}</li>`;
           }).join('')}
@@ -4491,9 +5509,14 @@
         if (sentenceObj && sentenceObj.grammarLevel) {
             const gl = sentenceObj.grammarLevel;
             html += `<div class="gx-section">
-        <div class="gx-section-title">🎯 سطح گرامری</div>`;
+        <div class="gx-section-title">🎯 سطح / حالت گرامری</div>`;
             if (typeof gl === 'string') {
-                html += `<span class="gx-level-pill">${esc(gl)}</span>`;
+                const glLower = gl.toLowerCase();
+                const caseCls = glLower.includes('dativ') ? ' de-case-dat'
+                    : glLower.includes('akkusativ') ? ' de-case-akk'
+                        : glLower.includes('nominativ') ? ' de-case-nom'
+                            : glLower.includes('genitiv') ? ' de-case-gen' : '';
+                html += `<span class="gx-level-pill${caseCls}">${esc(gl)}</span>`;
             } else {
                 html += `<div class="gx-level-row">
           <span class="gx-level-badge ${gl.nominativ ? 'on' : 'off'}">Nominativ</span>
@@ -4509,14 +5532,83 @@
             html += `<div class="gx-lesson-note">📚 این ساختار در <strong>${esc(sentenceObj.lessonIntroduced)}</strong> معرفی شده</div>`;
         }
 
-        if (!sentenceObj || (!sentenceObj.structure && !(sentenceObj.grammarPoints && sentenceObj.grammarPoints.length))) {
-            html += `<div class="gx-empty-note">💡 تحلیل تفصیلی ساختار گرامری این جمله هنوز ثبت نشده است.</div>`;
+        if (!sentenceObj || (!hasSavedWbw && !sentenceObj.structure && !(sentenceObj.grammarPoints && sentenceObj.grammarPoints.length))) {
+            html += `<div class="gx-empty-note">💡 تحلیل تفصیلی ذخیره‌شده برای این جمله در JSON ثبت نشده است؛ ترجمه کلمه‌به‌کلمه بالا به‌صورت خودکار از لغات و افعال کتاب ساخته شده است.</div>`;
         }
 
         content.innerHTML = html;
         wireGermanSpeakButtons(content);
+        document.getElementById('gxPlaySentenceAudio')?.addEventListener('click', () => speak(displayDe, displayAudio));
+        content.querySelectorAll('[data-gx-speak]').forEach(el => {
+            el.addEventListener('click', e => {
+                if (e.target.closest('[data-gx-save-idx]')) return;
+                speakTTS(el.dataset.gxSpeak);
+            });
+        });
+        content.querySelectorAll('[data-gx-save-idx]').forEach(btn => {
+            btn.addEventListener('click', e => {
+                e.stopPropagation();
+                const it = wordByWord[Number(btn.dataset.gxSaveIdx)];
+                if (!it) return;
+                const cleanW = String(it.word || '').replace(/[.,!?;:()"'«»„“”–—]/g, '').trim();
+                if (!cleanW) return;
+                const fullDe = (it.article ? it.article + ' ' : '') + cleanW;
+                const linkedBookWord = findWordAnywhere(cleanW, ownerLesson?.id);
+                const saveItem = {
+                    type: 'word',
+                    refId: linkedBookWord?.word?.id || '',
+                    bookId: state.activeBookId || '',
+                    lessonId: ownerLesson?.id || '',
+                    lessonTitle: ownerLesson?.title || '',
+                    source: linkedBookWord ? ('لغت · ' + (linkedBookWord.lesson?.title || '')) : ('از جمله' + (ownerLesson ? ' · ' + ownerLesson.title : '')),
+                    de: fullDe,
+                    fa: (it.fa && it.fa !== '—' ? it.fa : (linkedBookWord?.word?.fa || '')),
+                    art: it.article || linkedBookWord?.word?.art || '',
+                    plural: linkedBookWord?.word?.plural || '',
+                    audio: '',
+                    ex: displayDe || '',
+                    exMean: displayFa || ''
+                };
+                openSaveSheet(saveItem, {
+                    wordObj: linkedBookWord?.word || null,
+                    showMarks: !!linkedBookWord?.word,
+                    showGrammar: false,
+                    allowEditFa: true,
+                    onChange: () => {
+                        const info = getBookmarkInfoForItem({ type: 'word', refId: saveItem.refId, de: saveItem.de }, activeWordFolderFilter);
+                        const c = info.count;
+                        btn.classList.toggle('has-folders', c > 0);
+                        applyBookmarkColorStyle(btn, info);
+                        if (c === 0) btn.title = 'ذخیره این لغت در پوشه';
+                        btn.innerHTML = `${bookmarkIconSvg(c > 0, 12)}${c > 0 ? `<span class="bm-count">${c}</span>` : ''}`;
+                        renderWordTable();
+                        renderCards();
+                    }
+                });
+            });
+        });
+        content.querySelectorAll('[data-gx-open-grammar]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const gid = btn.dataset.gxOpenGrammar;
+                const lid = btn.dataset.gxOpenLesson;
+                if (lid && state.activeLessonId !== lid) {
+                    state.activeLessonId = lid;
+                    save();
+                    renderAll();
+                    populateLessonTargets();
+                }
+                const targetLesson = getLesson();
+                if (targetLesson) grammarExpanded[targetLesson.id + '_' + gid] = true;
+                modal.classList.remove('active');
+                document.getElementById('storyReaderModal')?.classList.remove('active');
+                syncBodyScrollLock();
+                const tabBtn = document.querySelector('.tab[data-tab="grammar"]');
+                if (tabBtn) tabBtn.click();
+                renderGrammar();
+            });
+        });
         modal.classList.add('active');
-        document.body.classList.add('locked');
+        syncBodyScrollLock();
     }
 
     // ═══════════════════════════════════════════════════════════════════
@@ -4626,6 +5718,41 @@
         return null;
     }
 
+    function findWordByWordHintAnywhere(wordText) {
+        const clean = cleanWordToken(wordText);
+        if (!clean) return null;
+        const book = getBook();
+        if (!book) return null;
+        const activeLesson = getLesson();
+        const orderedLessons = activeLesson
+            ? [activeLesson, ...(book.lessons || []).filter(l => l.id !== activeLesson.id)]
+            : (book.lessons || []);
+        for (const lesson of orderedLessons) {
+            const stories = Array.isArray(lesson.stories) ? lesson.stories : [];
+            for (const st of stories) {
+                const sents = Array.isArray(st.sentences) ? st.sentences : [];
+                for (const s of sents) {
+                    if (!Array.isArray(s.wordByWord)) continue;
+                    const hit = s.wordByWord.find(wb => cleanWordToken(wb.word) === clean);
+                    if (hit && hit.fa && hit.fa !== '—') {
+                        return {
+                            word: String(hit.word || wordText).replace(/[.,!?;:()"'«»„“”–—]/g, '').trim(),
+                            fa: hit.fa,
+                            article: hit.article || '',
+                            role: hit.role || '',
+                            case: hit.case || '',
+                            form: hit.form || '',
+                            ex: s.de || '',
+                            exMean: s.fa || '',
+                            lesson
+                        };
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
     function highlightClickableWords(sentenceDe) {
         if (!sentenceDe) return '';
         const parts = String(sentenceDe).split(/(\s+|[.,!?;:()"'«»„“”\[\]{}–—\-]+)/);
@@ -4638,6 +5765,10 @@
                 const w = result.word;
                 const lessonLabel = result.isActiveLesson ? '📖 این درس' : `📚 ${esc(result.lesson.title)}`;
                 return `<span class="clickable-word ${result.isActiveLesson ? 'is-lesson-word' : 'is-other-lesson-word'}" role="button" tabindex="0" data-click-word="${esc(w.de)}" data-word-id="${esc(w.id)}" data-lesson-id="${esc(result.lesson.id)}" data-is-active="${result.isActiveLesson}" title="${esc(w.fa)} — ${lessonLabel}">${esc(part)}</span>`;
+            }
+            const clean = cleanWordToken(part);
+            if (clean.length >= 2 && /[a-zäöüß]/i.test(clean)) {
+                return `<span class="clickable-word is-external-word" role="button" tabindex="0" data-click-word="${esc(part)}" data-is-external="true" title="کلیک برای دیدن / ذخیره در پوشه">${esc(part)}</span>`;
             }
             return esc(part);
         }).join('');
@@ -4686,9 +5817,133 @@
         return findWordAnywhere(wordText, lessonId);
     }
 
+    function showExternalWordTooltip(rawWord) {
+        const cleanRaw = String(rawWord || '').replace(/[.,!?;:()"'«»„“”\[\]{}–—]/g, '').trim();
+        if (!cleanRaw) return;
+        const modal = document.getElementById('wordTooltipModal');
+        const content = document.getElementById('wordTooltipContent');
+        if (!modal || !content) return;
+
+        const hint = findWordByWordHintAnywhere(cleanRaw);
+        const lessonNow = hint?.lesson || getLesson();
+        const displayArt = hint?.article || '';
+        const displayWord = hint?.word || cleanRaw;
+        const fullDe = (displayArt ? displayArt + ' ' : '') + displayWord;
+        const initialFa = hint?.fa || '';
+        const extBmInfo = getBookmarkInfoForItem({ type: 'word', refId: '', de: fullDe }, activeWordFolderFilter);
+        const fCount = extBmInfo.count;
+
+        content.innerHTML = `
+    <button type="button" class="wt-close" id="wtClose" aria-label="بستن">✕</button>
+    <div class="wt-header">
+      ${displayArt ? `<span class="wt-art-badge ${articleClass(displayArt)}">${esc(displayArt)}</span>` : ''}
+      <span class="wt-word">${esc(displayWord)}</span>
+      ${germanSpeakBtn(fullDe, { size: 'md', title: 'پخش تلفظ آلمانی' })}
+    </div>
+    <div class="wt-meta-row">
+      <span class="wt-location wt-ext-badge">🌐 خارج از لیست لغات درس</span>
+      ${hint?.role ? `<span class="wt-srs-chip">${esc(hint.role)}</span>` : ''}
+      ${hint?.case ? `<span class="wt-srs-chip">${esc(hint.case)}</span>` : ''}
+    </div>
+    <div class="wt-ext-fa-box">
+      <label for="wtExtFaInput">معنی فارسی (قابل ویرایش قبل از ذخیره)</label>
+      <input type="text" id="wtExtFaInput" value="${esc(initialFa)}" placeholder="مثلاً: رفتن، مهم، ساختمان...">
+    </div>
+    ${hint?.ex ? `<div class="wt-examples">
+      <div class="wt-example">${renderSentenceWithAudio(hint.ex, hint.exMean || '', '', { className: 'tooltip-example', showMarks: false, itemType: 'example', sourceLabel: 'از داستان', lessonId: lessonNow?.id || '', lessonTitle: lessonNow?.title || '' })}</div>
+    </div>` : ''}
+    <div class="wt-actions">
+      <button type="button" class="btn btn-sm" id="wtSpeak">🔊 تلفظ</button>
+      <button type="button" class="btn btn-sm${fCount > 0 ? '' : ' btn-primary'} wt-folder-btn ${fCount > 0 ? 'has-saved' : ''}" id="wtFolder" title="${esc(extBmInfo.title)}"${extBmInfo.styleAttr}>${bookmarkIconSvg(fCount > 0, 15)} ذخیره در پوشه${fCount > 0 ? ` (${fCount})` : ''}</button>
+      <button type="button" class="btn btn-sm" id="wtAddToLesson">➕ افزودن به لغات درس</button>
+    </div>
+  `;
+        modal.classList.add('active');
+        document.body.classList.add('locked');
+
+        document.getElementById('wtClose')?.addEventListener('click', closeWordTooltip);
+        document.getElementById('wtSpeak')?.addEventListener('click', () => speakTTS(fullDe));
+        document.getElementById('wtFolder')?.addEventListener('click', () => {
+            const customFa = (document.getElementById('wtExtFaInput')?.value || '').trim();
+            const itemObj = {
+                type: 'word',
+                refId: '',
+                bookId: state.activeBookId || '',
+                lessonId: lessonNow?.id || '',
+                lessonTitle: lessonNow?.title || '',
+                source: 'داستان / خارج از درس' + (lessonNow ? ' · ' + lessonNow.title : ''),
+                de: fullDe,
+                fa: customFa,
+                art: displayArt,
+                plural: '',
+                audio: '',
+                ex: hint?.ex || '',
+                exMean: hint?.exMean || ''
+            };
+            openSaveSheet(itemObj, {
+                showMarks: false,
+                showGrammar: false,
+                allowEditFa: true,
+                onChange: () => {
+                    const info = getBookmarkInfoForItem({ type: 'word', refId: '', de: itemObj.de }, activeWordFolderFilter);
+                    const updated = info.count;
+                    const fb = document.getElementById('wtFolder');
+                    if (fb) {
+                        fb.classList.toggle('has-saved', updated > 0);
+                        fb.classList.toggle('btn-primary', updated === 0);
+                        applyBookmarkColorStyle(fb, info);
+                        fb.innerHTML = `${bookmarkIconSvg(updated > 0, 15)} ذخیره در پوشه${updated > 0 ? ` (${updated})` : ''}`;
+                    }
+                    const cfTab = document.getElementById('tab-folders');
+                    if (cfTab && !cfTab.classList.contains('hidden')) renderFoldersTab();
+                }
+            });
+        });
+        document.getElementById('wtAddToLesson')?.addEventListener('click', () => {
+            const targetLesson = getLesson();
+            if (!targetLesson) return;
+            if (!Array.isArray(targetLesson.words)) targetLesson.words = [];
+            const exists = targetLesson.words.some(w => cleanWordToken(w.de) === cleanWordToken(displayWord));
+            if (exists) {
+                toast('این لغت قبلاً در لیست درس وجود دارد', 'warning');
+                return;
+            }
+            const customFa = (document.getElementById('wtExtFaInput')?.value || '').trim() || '—';
+            const nw = {
+                id: 'w-' + uid(),
+                de: displayWord,
+                fa: customFa,
+                art: displayArt || '–',
+                plural: '',
+                ex: hint?.ex || '',
+                exMean: hint?.exMean || '',
+                status: 'new',
+                srs: { box: 1, nextReview: 0, reps: 0, lapses: 0 }
+            };
+            targetLesson.words.unshift(nw);
+            save();
+            renderWordTable();
+            renderCards();
+            renderFolders();
+            toast(`✅ «${displayWord}» به لغات درس اضافه شد`, 'success');
+            closeWordTooltip();
+        });
+        wireSentenceAudio(content);
+        wireGermanSpeakButtons(content);
+        if (!modal._backdropWired) {
+            modal._backdropWired = true;
+            modal.addEventListener('click', e => {
+                if (e.target === modal) closeWordTooltip();
+            });
+        }
+    }
+
     function showWordTooltip(wordText, lessonId, isActive, wordId) {
         const result = findWordResultForTooltip(wordText, lessonId, wordId);
-        if (!result) { toast('این کلمه در کتاب پیدا نشد', 'warning'); return; }
+        if (!result) {
+            showExternalWordTooltip(wordText);
+            return;
+        }
         const w = result.word;
         const modal = document.getElementById('wordTooltipModal');
         const content = document.getElementById('wordTooltipContent');
@@ -4719,7 +5974,8 @@
             if (fBtn) { fBtn.classList.toggle('active-fire', !!w.fire); fBtn.innerHTML = '🔥'; }
         };
 
-        const fCount = getFolderCountForItem({ type: 'word', refId: w.id, de: wordFull });
+        const wtBmInfo = getBookmarkInfoForItem({ type: 'word', refId: w.id, de: wordFull }, activeWordFolderFilter);
+        const fCount = wtBmInfo.count;
 
         content.innerHTML = `
     <button type="button" class="wt-close" id="wtClose" aria-label="بستن">✕</button>
@@ -4742,7 +5998,7 @@
       <button type="button" class="btn btn-sm wt-mark-btn ${w.heart ? 'active-heart' : ''}" id="wtHeart" title="موردعلاقه">${w.heart ? '❤️' : '🤍'}</button>
       <button type="button" class="btn btn-sm wt-mark-btn ${w.star ? 'active-star' : ''}" id="wtStar" title="مهم">${w.star ? '⭐' : '☆'}</button>
       <button type="button" class="btn btn-sm wt-mark-btn ${w.fire ? 'active-fire' : ''}" id="wtFire" title="خیلی مهم">🔥</button>
-      <button type="button" class="btn btn-sm wt-folder-btn ${fCount > 0 ? 'has-saved' : ''}" id="wtFolder">${bookmarkIconSvg(fCount > 0, 15)} ذخیره${fCount > 0 ? ` (${fCount})` : ''}</button>
+      <button type="button" class="btn btn-sm wt-folder-btn ${fCount > 0 ? 'has-saved' : ''}" id="wtFolder" title="${esc(wtBmInfo.title)}"${wtBmInfo.styleAttr}>${bookmarkIconSvg(fCount > 0, 15)} ذخیره${fCount > 0 ? ` (${fCount})` : ''}</button>
       <button type="button" class="btn btn-sm wt-open-full-btn" id="wtOpenFull">📖 کارت کامل</button>
     </div>
   `;
@@ -4767,13 +6023,15 @@
             openSaveSheetForWord(w, () => {
                 renderWordTable();
                 renderCards();
-                const updatedCount = getFolderCountForItem({ type: 'word', refId: w.id, de: wordFull });
+                const info = getBookmarkInfoForItem({ type: 'word', refId: w.id, de: wordFull }, activeWordFolderFilter);
+                const updatedCount = info.count;
                 const fb = document.getElementById('wtFolder');
                 if (fb) {
                     fb.classList.toggle('has-saved', updatedCount > 0);
+                    applyBookmarkColorStyle(fb, info);
                     fb.innerHTML = `${bookmarkIconSvg(updatedCount > 0, 15)} ذخیره${updatedCount > 0 ? ` (${updatedCount})` : ''}`;
                 }
-            });
+            }, lesson);
         });
         document.getElementById('wtOpenFull')?.addEventListener('click', () => {
             closeWordTooltip();
@@ -4969,7 +6227,7 @@
       <span class="btn btn-sm" style="background:var(--bg-3);cursor:default;">📦 جعبه ${srs.box}</span>
     </div>
     <div class="word-view-media-row">
-      <button class="btn btn-sm wv-save-btn" id="wvFolder" style="background:var(--primary,#6366f1);color:#fff;display:inline-flex;align-items:center;gap:5px;">${(() => { const fc = getFolderCountForItem({ type: 'word', refId: word.id, de: wordFull }); return `${bookmarkIconSvg(fc > 0, 15)} ذخیره (${fc})`; })()}</button>
+      ${(() => { const info = getBookmarkInfoForItem({ type: 'word', refId: word.id, de: wordFull }, activeWordFolderFilter); const fc = info.count; return `<button class="btn btn-sm wv-save-btn${fc > 0 ? ' has-folders' : ''}" id="wvFolder" title="${esc(info.title)}"${info.styleAttr}>${bookmarkIconSvg(fc > 0, 15)} ذخیره (${fc})</button>`; })()}
       <button class="btn btn-sm" id="wvAddVideo" style="background:var(--info);color:#fff;">🎬 ویدیو (${(word.videos || []).length})</button>
       <button class="btn btn-sm" id="wvAddAudio" style="background:var(--purple);color:#fff;">🎙 آدیو (${(word.audios || []).length})</button>
     </div>
@@ -5105,8 +6363,13 @@
         document.getElementById('wvFolder')?.addEventListener('click', () => {
             openSaveSheetForWord(word, () => {
                 const btn = document.getElementById('wvFolder');
-                const fc = getFolderCountForItem({ type: 'word', refId: word.id, de: wordFull });
-                if (btn) btn.innerHTML = `${bookmarkIconSvg(fc > 0, 15)} ذخیره (${fc})`;
+                const info = getBookmarkInfoForItem({ type: 'word', refId: word.id, de: wordFull }, activeWordFolderFilter);
+                const fc = info.count;
+                if (btn) {
+                    btn.classList.toggle('has-folders', fc > 0);
+                    applyBookmarkColorStyle(btn, info);
+                    btn.innerHTML = `${bookmarkIconSvg(fc > 0, 15)} ذخیره (${fc})`;
+                }
                 renderWordTable();
                 renderCards();
             });
@@ -5139,7 +6402,13 @@
         const modal = document.getElementById('wordEditModal');
         const content = document.getElementById('wordEditContent');
         const forms = word.forms || {};
-        const formLabels = { present: 'حال', past: 'گذشته', perfect: 'ماضی نقلی', future: 'آینده', imperative: 'امری', participle: 'اسم مفعول' };
+        const formLabels = { ich: 'ich', du: 'du', 'er/sie/es': 'er/sie/es', wir: 'wir', ihr: 'ihr', 'sie/Sie': 'sie/Sie', present: 'حال', past: 'گذشته', perfect: 'ماضی نقلی', future: 'آینده', imperative: 'امری', participle: 'اسم مفعول' };
+        const activeFormKeys = Array.from(new Set([
+            ...['ich', 'du', 'er/sie/es', 'wir', 'ihr', 'sie/Sie'].filter(k => Object.prototype.hasOwnProperty.call(forms, k) || word.art === 'Verb'),
+            ...['present', 'past', 'perfect', 'future', 'imperative', 'participle'].filter(k => Object.prototype.hasOwnProperty.call(forms, k) || word.art !== 'Verb'),
+            ...Object.keys(forms)
+        ]));
+        const safeFormId = k => 'weForm_' + k.replace(/[^a-zA-Z0-9]/g, '_');
         const synonyms = (word.synonyms || []).join(', ');
         const related = (word.related || []).join(', ');
         const notes = (word.notes || []).join('\n');
@@ -5184,7 +6453,7 @@
     </div>
     <div class="word-edit-form-group">
       <h4>🔤 صرف فعل</h4>
-      ${Object.keys(formLabels).map(key => `<div class="word-edit-field"><label>${formLabels[key]}</label><input id="weForm_${key}" value="${esc(forms[key] || '')}" dir="ltr"></div>`).join('')}
+      ${activeFormKeys.map(key => `<div class="word-edit-field"><label>${esc(formLabels[key] || key)}</label><input id="${safeFormId(key)}" value="${esc(forms[key] || '')}" dir="ltr"></div>`).join('')}
     </div>
     <div class="word-edit-form-group"><h4>🔗 مترادف‌ها (با کاما)</h4><div class="word-edit-field"><input id="weSynonyms" value="${esc(synonyms)}" dir="ltr"></div></div>
     <div class="word-edit-form-group"><h4>📎 کلمات مرتبط (با کاما)</h4><div class="word-edit-field"><input id="weRelated" value="${esc(related)}" dir="ltr"></div></div>
@@ -5216,11 +6485,15 @@
             word.ex = document.getElementById('weEx').value.trim();
             word.exMean = document.getElementById('weExMean').value.trim();
             word.exAudio = document.getElementById('weExAudio').value.trim();
-            word.forms = {};
-            Object.keys(formLabels).forEach(key => {
-                const val = document.getElementById('weForm_' + key).value.trim();
-                if (val) word.forms[key] = val;
+            const nextForms = Object.assign({}, word.forms || {});
+            activeFormKeys.forEach(key => {
+                const inp = document.getElementById(safeFormId(key));
+                if (!inp) return;
+                const val = inp.value.trim();
+                if (val) nextForms[key] = val;
+                else delete nextForms[key];
             });
+            word.forms = nextForms;
             word.synonyms = document.getElementById('weSynonyms').value.split(',').map(s => s.trim()).filter(Boolean);
             word.related = document.getElementById('weRelated').value.split(',').map(s => s.trim()).filter(Boolean);
             const collocLines = document.getElementById('weCollocations').value.split(/\r?\n/);
@@ -5232,13 +6505,20 @@
                 collocs.push({ de: line.slice(0, sep).trim(), fa: line.slice(sep + 1).trim() });
             });
             word.collocations = collocs;
+            const oldExtraByDe = new Map();
+            (word.extraExamples || []).forEach(ex => {
+                if (ex && typeof ex === 'object' && ex.de) oldExtraByDe.set(ex.de.trim().toLowerCase(), ex);
+            });
             const extraLines = document.getElementById('weExtraExamples').value.split(/\r?\n/);
             const extra = [];
             extraLines.forEach(line => {
                 if (!line.trim()) return;
                 const sep = line.indexOf('|');
                 if (sep < 1) return;
-                extra.push({ de: line.slice(0, sep).trim(), fa: line.slice(sep + 1).trim() });
+                const eDe = line.slice(0, sep).trim();
+                const eFa = line.slice(sep + 1).trim();
+                const prev = oldExtraByDe.get(eDe.toLowerCase());
+                extra.push(prev && prev.audio ? { de: eDe, fa: eFa, audio: prev.audio } : { de: eDe, fa: eFa });
             });
             word.extraExamples = extra;
             word.note = document.getElementById('weNote').value.trim();
@@ -5328,11 +6608,18 @@
             else if (item._kind === 'letter') { typeLabel = '💌 غیررسمی'; typeClass = 'informal'; }
             else if (item._kind === 'dialogue') { typeLabel = '💬 دیالوگ'; typeClass = 'dialogue'; }
             else if (item._kind === 'chat') { typeLabel = item.type === 'formal' ? '📱 چت رسمی' : '📱 چت دوستانه'; typeClass = 'dialogue'; }
+            const sents = Array.isArray(item.sentences) ? item.sentences : (Array.isArray(item.lines) ? item.lines : []);
+            const richCount = sents.filter(sentenceHasRichGrammar).length;
+            const metaBadges = [];
+            if (sents.length) metaBadges.push(`${sents.length} جمله`);
+            if (richCount) metaBadges.push(`📖 ${richCount} تحلیل`);
+            else if (Array.isArray(item.grammarIds) && item.grammarIds.length) metaBadges.push(`📘 ${item.grammarIds.length} گرامر`);
             return `<div class="story-card-wrapper">
       <button class="story-card type-${typeClass}" style="--cover-color:${color};width:100%;" data-content-id="${item.id}" data-content-kind="${item._kind}">
         ${img ? `<img src="${esc(img)}" alt="">` : ''}
         <span class="story-type-badge">${typeLabel}</span>
         <span class="title" dir="auto">${formatBidiInline(item.title)}</span>
+        ${metaBadges.length ? `<span class="story-card-meta">${esc(metaBadges.join(' · '))}</span>` : ''}
       </button>
       <button class="story-edit-btn" data-edit="${item.id}" data-edit-kind="${item._kind}" title="ویرایش">✏️</button>
       <button class="story-del-btn" data-del-story="${item.id}" data-del-kind="${item._kind}" title="حذف">✕</button>
@@ -5621,18 +6908,29 @@
       <h2 class="story-reader-title" dir="auto">${formatBidiInline(data.title)}</h2>
     </div>`;
 
-        const lessonGrammar = getGrammar();
         const book = getBook();
         const allBookWords = book ? (book.lessons || []).flatMap(l => l.words || []) : getWords();
+        const seenGIds = new Set();
         const linkedGrammar = (Array.isArray(data.grammarIds) ? data.grammarIds : [])
-            .map(id => lessonGrammar.find(g => g.id === id))
-            .filter(Boolean);
+            .map(id => resolveGrammarById(id, getLesson()))
+            .filter(hit => {
+                if (!hit || seenGIds.has(hit.grammar.id)) return false;
+                seenGIds.add(hit.grammar.id);
+                return true;
+            });
+        const seenWIds = new Set();
         const linkedWords = (Array.isArray(data.wordIds) ? data.wordIds : [])
-            .map(id => allBookWords.find(w => w.id === id))
-            .filter(Boolean);
-        if (data.topic || data.description || linkedGrammar.length || linkedWords.length) {
+            .map(id => resolveWordById(id, allBookWords))
+            .filter(w => {
+                if (!w || seenWIds.has(w.id)) return false;
+                seenWIds.add(w.id);
+                return true;
+            });
+        const richSentenceCount = Array.isArray(data.sentences) ? data.sentences.filter(sentenceHasRichGrammar).length : 0;
+        if (data.topic || data.description || linkedGrammar.length || linkedWords.length || richSentenceCount) {
             const summaryParts = [];
             if (data.topic) summaryParts.push('موضوع');
+            if (richSentenceCount) summaryParts.push(`📖 تحلیل جمله (${richSentenceCount})`);
             if (linkedGrammar.length) summaryParts.push(`گرامر (${linkedGrammar.length})`);
             if (linkedWords.length) summaryParts.push(`لغات (${linkedWords.length})`);
             const summaryLabel = summaryParts.length ? summaryParts.join(' · ') : 'جزئیات';
@@ -5641,8 +6939,9 @@
               <div class="reader-meta-body">`;
             if (data.topic) html += `<div class="reader-topic">🎯 موضوع: ${formatBidiInline(data.topic)}</div>`;
             if (data.description) html += `<div class="reader-topic">${formatBidiProse(data.description)}</div>`;
+            if (richSentenceCount) html += `<div class="reader-topic">📖 برای مشاهده ترجمه کلمه‌به‌کلمه و نکات گرامری هر جمله، روی دکمه کتاب کنار جمله بزنید.</div>`;
             if (linkedGrammar.length) {
-                html += `<div class="reader-links-row"><span class="reader-links-label">📘 گرامر مرتبط:</span>${linkedGrammar.map(g => `<button type="button" class="reader-link-chip grammar-chip" data-open-grammar-tab="${esc(g.id)}">${formatBidiInline(g.title)}</button>`).join('')}</div>`;
+                html += `<div class="reader-links-row"><span class="reader-links-label">📘 گرامر مرتبط:</span>${linkedGrammar.map(hit => `<button type="button" class="reader-link-chip grammar-chip" data-open-grammar-tab="${esc(hit.grammar.id)}" data-open-grammar-lesson="${esc(hit.lesson.id)}">${formatBidiInline(hit.grammar.title)}</button>`).join('')}</div>`;
             }
             if (linkedWords.length) {
                 html += `<div class="reader-links-row"><span class="reader-links-label">📖 لغات مرتبط:</span>${linkedWords.map(w => `<button type="button" class="reader-link-chip word-chip" data-open-word-id="${esc(w.id)}">${esc(w.art && w.art !== '–' && ['der', 'die', 'das'].includes(w.art) ? w.art + ' ' + w.de : w.de)}</button>`).join('')}</div>`;
@@ -5754,10 +7053,17 @@
         body.querySelectorAll('[data-open-grammar-tab]').forEach(btn => {
             btn.addEventListener('click', () => {
                 const gid = btn.dataset.openGrammarTab;
+                const lid = btn.dataset.openGrammarLesson;
+                if (lid && state.activeLessonId !== lid) {
+                    state.activeLessonId = lid;
+                    save();
+                    renderAll();
+                    populateLessonTargets();
+                }
                 const lesson = getLesson();
                 if (lesson) grammarExpanded[lesson.id + '_' + gid] = true;
                 modal.classList.remove('active');
-                document.body.classList.remove('locked');
+                syncBodyScrollLock();
                 const tabBtn = document.querySelector('.tab[data-tab="grammar"]');
                 if (tabBtn) tabBtn.click();
                 renderGrammar();
@@ -8354,7 +9660,7 @@
                     }
                     openWordView(item.data.id);
                 } else if (item.type === 'sentence') {
-                    openGrammarExplainModal(item.data.de || '', item.data.fa || '');
+                    openGrammarExplainModal(item.data.de || '', item.data.fa || '', item.data, item.lesson && item.lesson.id);
                 } else if (item.type === 'video') {
                     if (state.activeLessonId !== item.lesson.id) { state.activeLessonId = item.lesson.id; save(); }
                     switchTab('videos');
@@ -9193,8 +10499,8 @@
         if (name !== 'list' && name !== 'cards' && !(name === 'folders' && vspState.source === 'folder')) {
             if (vspState.active) stopVocabSeqPlayer();
         }
-        requestAnimationFrame(() => updateVocabPlayerVisibility());
-        setTimeout(() => updateVocabPlayerVisibility(), 80);
+        requestAnimationFrame(() => { updateVocabPlayerVisibility(); updateWordBulkBar(); });
+        setTimeout(() => { updateVocabPlayerVisibility(); updateWordBulkBar(); }, 80);
     }
 
     // ═══════════════════════════════════════════════════════════════════
@@ -9549,7 +10855,13 @@
         });
         document.getElementById('closeGrammarExplainBtn')?.addEventListener('click', () => {
             document.getElementById('modalGrammarExplain').classList.remove('active');
-            document.body.classList.remove('locked');
+            syncBodyScrollLock();
+        });
+        document.getElementById('modalGrammarExplain')?.addEventListener('click', e => {
+            if (e.target === e.currentTarget) {
+                e.currentTarget.classList.remove('active');
+                syncBodyScrollLock();
+            }
         });
 
         // book/lesson save
@@ -10290,15 +11602,26 @@
     // ═══════════════════════════════════════════════════════════════════
     // CUSTOM FOLDERS & UNIVERSAL SAVE SHEET
     // ═══════════════════════════════════════════════════════════════════
-    const CF_EMOJIS = ['🔖', '⭐', '🔥', '💬', '✈️', '🍽️', '🏥', '💼', '🏠', '🎓', '🛒', '🎧', '❤️', '📌', '🧠', '🎯'];
-    const CF_COLORS = ['#6366f1', '#ec4899', '#f59e0b', '#10b981', '#0ea5e9', '#8b5cf6', '#f97316', '#ef4444'];
+    const CF_COLORS = ['#6366f1', '#ec4899', '#f59e0b', '#10b981', '#0ea5e9', '#8b5cf6', '#f97316', '#ef4444', '#14b8a6', '#eab308'];
 
     let cfSelectedFolderId = null;
     let cfDetailTypeFilter = 'all';
     let cfEditingFolderId = null;
-    let cfModalEmoji = '🔖';
     let cfModalColor = '#6366f1';
     let cfSaveCtx = null;
+    let cfSaveLimit = CF_CHUNK_SIZE;
+    let cfHomeLimit = CF_CHUNK_SIZE;
+    let cfBulkMode = false;
+    const cfBulkSelectedIds = new Set();
+
+    let fmFilterMode = 'all';
+    let fmLimit = CF_CHUNK_SIZE;
+    let fmBulkMode = false;
+    const fmBulkSelectedIds = new Set();
+
+    let baWordIds = [];
+    let baPendingOps = new Map(); // folderId -> 'add' | 'remove'
+    let baLimit = CF_CHUNK_SIZE;
 
     function normItemText(str) {
         return String(str || '').trim().replace(/\s+/g, ' ').toLowerCase();
@@ -10320,9 +11643,9 @@
         return getFoldersContainingItem(item).length;
     }
 
-    function openSaveSheetForWord(w, onChange) {
+    function openSaveSheetForWord(w, onChange, ownerLesson) {
         if (!w) return;
-        const lessonNow = getLesson();
+        const lessonNow = ownerLesson || getLesson();
         const wordFull = getFullGermanWord(w);
         openSaveSheet({
             type: 'word',
@@ -10370,10 +11693,14 @@
                 audio: item.audio || '',
                 ex: item.ex || '',
                 exMean: item.exMean || '',
-                note: '',
+                note: item.note || '',
                 addedAt: Date.now()
             });
             added = true;
+            // If this item lived in unsorted saved items, move it cleanly out of unsorted once filed into a folder
+            if (Array.isArray(state.unsortedSavedItems) && state.unsortedSavedItems.length) {
+                state.unsortedSavedItems = state.unsortedSavedItems.filter(u => !itemsMatch(u, item));
+            }
         }
         save();
         return added;
@@ -10407,25 +11734,50 @@
 
     function renderSaveSheetFolders() {
         const list = document.getElementById('cfSaveFoldersList');
+        const moreWrap = document.getElementById('cfSaveLoadMore');
         if (!list || !cfSaveCtx) return;
-        const folders = getCustomFolders();
+        const q = (document.getElementById('cfSaveSearchInput')?.value || '').trim().toLowerCase();
+        let folders = getCustomFolders();
         if (!folders.length) {
             list.innerHTML = `<div class="empty" style="padding:14px 10px;font-size:12px;">هنوز مجموعه‌ای نساختی — همین پایین یکی بساز تا فوری ذخیره بشه 👇</div>`;
+            if (moreWrap) moreWrap.classList.add('hidden');
             return;
         }
-        list.innerHTML = folders.map(f => {
+        folders = sortCustomFolders(folders, 'pinned');
+        if (q) folders = folders.filter(f => (f.name || '').toLowerCase().includes(q));
+        if (!folders.length) {
+            list.innerHTML = `<div class="empty" style="padding:14px 10px;font-size:12px;">پوشه‌ای با «${esc(q)}» پیدا نشد — پایین همین نام را بسازید.</div>`;
+            if (moreWrap) moreWrap.classList.add('hidden');
+            return;
+        }
+        const shown = folders.slice(0, cfSaveLimit);
+        list.innerHTML = shown.map(f => {
             const checked = Array.isArray(f.items) && f.items.some(it => itemsMatch(it, cfSaveCtx.item));
             const color = safeCoverColor(f.color);
             const count = Array.isArray(f.items) ? f.items.length : 0;
             return `<div class="cf-picker-row ${checked ? 'checked' : ''}" data-pick-folder="${esc(f.id)}" style="--cf-color:${color};">
               <div class="cf-picker-row-info">
-                <span style="font-size:17px;">${esc(f.emoji || '🔖')}</span>
-                <span class="cf-picker-name">${esc(f.name)}</span>
+                <span class="cf-color-dot" style="--cf-color:${color};"></span>
+                <span class="cf-picker-name">${f.pinned ? '📌 ' : ''}${esc(f.name)}</span>
               </div>
               <span class="cf-picker-count">${count} مورد</span>
               <span class="cf-picker-check">✓</span>
             </div>`;
         }).join('');
+        if (moreWrap) {
+            const rem = folders.length - shown.length;
+            if (rem > 0) {
+                moreWrap.classList.remove('hidden');
+                moreWrap.innerHTML = `<button type="button" class="btn btn-sm" id="cfSaveLoadMoreBtn">نمایش بیشتر (${rem} پوشه دیگر)</button>`;
+                moreWrap.querySelector('#cfSaveLoadMoreBtn')?.addEventListener('click', () => {
+                    cfSaveLimit += CF_CHUNK_SIZE;
+                    renderSaveSheetFolders();
+                });
+            } else {
+                moreWrap.classList.add('hidden');
+                moreWrap.innerHTML = '';
+            }
+        }
         list.querySelectorAll('[data-pick-folder]').forEach(row => {
             row.addEventListener('click', () => {
                 const fid = row.dataset.pickFolder;
@@ -10448,6 +11800,7 @@
             wordObj: opts.wordObj || null,
             showGrammar: !!opts.showGrammar,
             showMarks: !!opts.showMarks,
+            allowEditFa: !!opts.allowEditFa || !item.refId || !item.fa,
             onChange: opts.onChange || null
         };
         const modal = document.getElementById('modalSaveSheet');
@@ -10459,6 +11812,19 @@
           ${item.fa ? `<div class="cf-preview-fa">${esc(item.fa)}</div>` : ''}
           ${item.source ? `<div class="cf-preview-src">📍 ${esc(item.source)}</div>` : ''}
         `;
+
+        const editFaRow = document.getElementById('cfSaveEditFaRow');
+        const faInput = document.getElementById('cfSaveFaInput');
+        if (editFaRow && faInput) {
+            editFaRow.classList.toggle('hidden', !cfSaveCtx.allowEditFa);
+            faInput.value = item.fa || '';
+            faInput.oninput = () => {
+                if (!cfSaveCtx) return;
+                cfSaveCtx.item.fa = faInput.value.trim();
+                const faEl = document.querySelector('#cfSavePreview .cf-preview-fa');
+                if (faEl) faEl.textContent = cfSaveCtx.item.fa;
+            };
+        }
 
         const quickEl = document.getElementById('cfSaveQuickActions');
         let quickHtml = `<button type="button" class="btn btn-sm" id="cfQuickSpeak">🔊 تلفظ</button>`;
@@ -10473,12 +11839,16 @@
             navigator.clipboard?.writeText(txt).then(() => toast('📋 کپی شد', 'success')).catch(() => toast('کپی ناموفق بود', 'warning'));
         });
         document.getElementById('cfQuickGrammar')?.addEventListener('click', () => {
+            const ctx = cfSaveCtx;
             closeSaveSheet();
-            openGrammarExplainModal(item.de, item.fa || '');
+            openGrammarExplainModal(item.de, item.fa || '', ctx && ctx.sentenceObj, item.lessonId);
         });
 
         const nameInput = document.getElementById('cfQuickFolderName');
         if (nameInput) nameInput.value = '';
+        const searchIn = document.getElementById('cfSaveSearchInput');
+        if (searchIn) searchIn.value = '';
+        cfSaveLimit = CF_CHUNK_SIZE;
 
         renderSaveSheetMarks();
         renderSaveSheetFolders();
@@ -10498,20 +11868,10 @@
     function openCustomFolderModal(folderId) {
         cfEditingFolderId = folderId || null;
         const folder = folderId ? getCustomFolder(folderId) : null;
-        document.getElementById('cfFolderModalTitle').textContent = folder ? '✏️ ویرایش مجموعه' : '🔖 مجموعه جدید';
+        document.getElementById('cfFolderModalTitle').textContent = folder ? 'ویرایش مجموعه' : 'مجموعه جدید';
         document.getElementById('cfFolderNameInput').value = folder ? folder.name : '';
-        cfModalEmoji = folder ? (folder.emoji && folder.emoji !== '📁' ? folder.emoji : '🔖') : '🔖';
-        cfModalColor = folder ? safeCoverColor(folder.color) : '#6366f1';
+        cfModalColor = folder ? safeCoverColor(folder.color) : CF_COLORS[getCustomFolders().length % CF_COLORS.length];
         document.getElementById('cfFolderColorInput').value = cfModalColor;
-
-        const emojiBox = document.getElementById('cfEmojiPicker');
-        emojiBox.innerHTML = CF_EMOJIS.map(em => `<button type="button" class="cf-emoji-btn ${em === cfModalEmoji ? 'active' : ''}" data-cf-emoji="${em}">${em}</button>`).join('');
-        emojiBox.querySelectorAll('[data-cf-emoji]').forEach(btn => {
-            btn.addEventListener('click', () => {
-                cfModalEmoji = btn.dataset.cfEmoji;
-                emojiBox.querySelectorAll('.cf-emoji-btn').forEach(b => b.classList.toggle('active', b === btn));
-            });
-        });
 
         const swatchBox = document.getElementById('cfColorSwatches');
         swatchBox.innerHTML = CF_COLORS.map(c => `<button type="button" class="cf-swatch ${c.toLowerCase() === cfModalColor.toLowerCase() ? 'active' : ''}" data-cf-color="${c}" style="background:${c};" aria-label="${c}"></button>`).join('');
@@ -10544,24 +11904,401 @@
             const f = getCustomFolder(cfEditingFolderId);
             if (f) {
                 f.name = name;
-                f.emoji = cfModalEmoji;
                 f.color = color;
             }
-            toast('✏️ مجموعه ویرایش شد', 'success');
+            toast('مجموعه ویرایش شد', 'success');
         } else {
             getCustomFolders().unshift({
                 id: 'fld-' + uid(),
                 name,
-                emoji: cfModalEmoji,
                 color,
                 createdAt: Date.now(),
                 items: []
             });
-            toast(`🔖 مجموعه «${name}» ساخته شد`, 'success');
+            toast(`مجموعه «${name}» ساخته شد`, 'success');
         }
         save();
         closeCustomFolderModal();
+        populateWordFolderFilters();
+        renderWordTable();
+        renderCards();
+        document.querySelectorAll('.sentence-with-audio[data-sent-meta-key]').forEach(el => refreshSentenceBadgesInDOM(el.dataset.sentMetaKey));
         renderFoldersTab();
+        if (document.getElementById('modalFolderManager')?.classList.contains('active')) renderFolderManagerModal();
+    }
+
+    // ─── Folder Manager / Picker Modal (1,000+ folders ready) ──────────
+    function openFolderManagerModal() {
+        const modal = document.getElementById('modalFolderManager');
+        if (!modal) return;
+        fmLimit = CF_CHUNK_SIZE;
+        fmBulkMode = false;
+        fmBulkSelectedIds.clear();
+        const searchEl = document.getElementById('fmSearchInput');
+        if (searchEl) searchEl.value = '';
+        document.getElementById('fmSearchClear')?.classList.add('hidden');
+        renderFolderManagerModal();
+        modal.classList.add('active');
+        document.body.classList.add('locked');
+        setTimeout(() => searchEl?.focus(), 60);
+    }
+
+    function closeFolderManagerModal() {
+        document.getElementById('modalFolderManager')?.classList.remove('active');
+        syncBodyScrollLock();
+    }
+
+    function renderFolderManagerModal() {
+        const list = document.getElementById('fmList');
+        const meta = document.getElementById('fmMetaRow');
+        const moreWrap = document.getElementById('fmLoadMoreWrap');
+        const footer = document.getElementById('fmFooter');
+        const bulkBtn = document.getElementById('fmBulkToggleBtn');
+        if (!list) return;
+
+        const allFolders = getCustomFolders();
+        const idx = buildWordFolderIndex();
+        const { countByFolder } = computeLessonWordCountsByFolder(getWords(), idx);
+        const search = (document.getElementById('fmSearchInput')?.value || '').trim().toLowerCase();
+        const sortMode = document.getElementById('fmSortSelect')?.value || 'pinned';
+
+        if (bulkBtn) {
+            bulkBtn.textContent = fmBulkMode ? '✓ پایان انتخاب' : '☑️ انتخاب چندتایی';
+            bulkBtn.classList.toggle('btn-primary', fmBulkMode);
+        }
+        document.querySelectorAll('#fmFilterPills .fm-pill').forEach(p => {
+            p.classList.toggle('active', p.dataset.fmFilter === fmFilterMode);
+        });
+        document.getElementById('fmSearchClear')?.classList.toggle('hidden', !search);
+
+        let filtered = allFolders.filter(f => {
+            if (fmFilterMode === 'pinned' && !f.pinned) return false;
+            if (fmFilterMode === 'has-lesson' && !(countByFolder.get(f.id) || 0)) return false;
+            if (fmFilterMode === 'empty' && Array.isArray(f.items) && f.items.length > 0) return false;
+            if (search && !(f.name || '').toLowerCase().includes(search)) return false;
+            return true;
+        });
+        filtered = sortCustomFolders(filtered, sortMode, countByFolder);
+
+        const totalEl = document.getElementById('fmTitle');
+        if (totalEl) totalEl.textContent = `🗂 مدیریت و انتخاب پوشه (${allFolders.length})`;
+
+        if (meta) {
+            meta.innerHTML = `
+              <span>نمایش <strong>${Math.min(filtered.length, fmLimit)}</strong> از <strong>${filtered.length}</strong> پوشه${filtered.length !== allFolders.length ? ` (کل: ${allFolders.length})` : ''}</span>
+              ${activeWordFolderFilter !== 'all' ? `<button type="button" class="fm-meta-reset" id="fmResetActiveFilter">نمایش همه لغات درس</button>` : ''}
+            `;
+            meta.querySelector('#fmResetActiveFilter')?.addEventListener('click', () => {
+                activeWordFolderFilter = 'all';
+                renderWordTable();
+                renderCards();
+                closeFolderManagerModal();
+            });
+        }
+
+        if (!filtered.length) {
+            list.innerHTML = `<div class="empty" style="padding:26px 14px;">${allFolders.length ? 'پوشه‌ای با این جستجو یا فیلتر پیدا نشد.' : 'هنوز پوشه‌ای نساخته‌اید!'}</div>`;
+            if (moreWrap) moreWrap.classList.add('hidden');
+        } else {
+            const shown = filtered.slice(0, fmLimit);
+            list.innerHTML = shown.map(f => {
+                const col = safeCoverColor(f.color);
+                const lCnt = countByFolder.get(f.id) || 0;
+                const tCnt = Array.isArray(f.items) ? f.items.length : 0;
+                const isAct = activeWordFolderFilter === f.id;
+                const isSel = fmBulkMode && fmBulkSelectedIds.has(f.id);
+                return `<div class="fm-row${isAct ? ' is-active' : ''}${isSel ? ' is-selected' : ''}" data-fm-row="${esc(f.id)}" style="--cf-color:${esc(col)};">
+                  ${fmBulkMode ? `<input type="checkbox" class="wb-check" data-fm-check="${esc(f.id)}" ${isSel ? 'checked' : ''} aria-label="انتخاب ${esc(f.name)}">` : ''}
+                  <span class="cf-color-dot" style="--cf-color:${esc(col)};"></span>
+                  <div class="fm-row-info">
+                    <div class="fm-row-name">${f.pinned ? '<span class="wf-pin-mark">📌</span>' : ''}${esc(f.name)}</div>
+                    <div class="fm-row-sub">${lCnt} در این درس · ${tCnt} مورد کل${isAct ? ' · <strong>فعال</strong>' : ''}</div>
+                  </div>
+                  ${fmBulkMode ? '' : `<div class="fm-row-actions">
+                    <button type="button" class="cf-icon-btn${f.pinned ? ' is-pinned' : ''}" data-fm-pin="${esc(f.id)}" title="${f.pinned ? 'برداشتن پین' : 'پین کردن'}">📌</button>
+                    <button type="button" class="cf-icon-btn" data-fm-open="${esc(f.id)}" title="باز کردن پوشه">↗</button>
+                    <button type="button" class="cf-icon-btn" data-fm-edit="${esc(f.id)}" title="ویرایش">✏️</button>
+                    <button type="button" class="cf-icon-btn danger" data-fm-del="${esc(f.id)}" title="حذف">🗑</button>
+                  </div>`}
+                </div>`;
+            }).join('');
+
+            if (moreWrap) {
+                const rem = filtered.length - shown.length;
+                if (rem > 0) {
+                    moreWrap.classList.remove('hidden');
+                    moreWrap.innerHTML = `<button type="button" class="btn btn-sm" id="fmLoadMoreBtn">نمایش بیشتر (${rem} پوشه باقی‌مانده)</button>`;
+                    moreWrap.querySelector('#fmLoadMoreBtn')?.addEventListener('click', () => {
+                        fmLimit += CF_CHUNK_SIZE;
+                        renderFolderManagerModal();
+                    });
+                } else {
+                    moreWrap.classList.add('hidden');
+                    moreWrap.innerHTML = '';
+                }
+            }
+
+            list.querySelectorAll('[data-fm-check]').forEach(cb => {
+                cb.addEventListener('click', e => {
+                    e.stopPropagation();
+                    const id = cb.dataset.fmCheck;
+                    if (cb.checked) fmBulkSelectedIds.add(id);
+                    else fmBulkSelectedIds.delete(id);
+                    renderFolderManagerModal();
+                });
+            });
+            list.querySelectorAll('[data-fm-row]').forEach(row => {
+                row.addEventListener('click', e => {
+                    if (e.target.closest('button') || e.target.closest('input')) return;
+                    const id = row.dataset.fmRow;
+                    if (fmBulkMode) {
+                        if (fmBulkSelectedIds.has(id)) fmBulkSelectedIds.delete(id);
+                        else fmBulkSelectedIds.add(id);
+                        renderFolderManagerModal();
+                        return;
+                    }
+                    activeWordFolderFilter = (activeWordFolderFilter === id) ? 'all' : id;
+                    renderWordTable();
+                    renderCards();
+                    closeFolderManagerModal();
+                });
+            });
+            list.querySelectorAll('[data-fm-pin]').forEach(btn => {
+                btn.addEventListener('click', e => { e.stopPropagation(); togglePinCustomFolder(btn.dataset.fmPin); });
+            });
+            list.querySelectorAll('[data-fm-open]').forEach(btn => {
+                btn.addEventListener('click', e => { e.stopPropagation(); closeFolderManagerModal(); openFolderFromFilter(btn.dataset.fmOpen); });
+            });
+            list.querySelectorAll('[data-fm-edit]').forEach(btn => {
+                btn.addEventListener('click', e => { e.stopPropagation(); openCustomFolderModal(btn.dataset.fmEdit); });
+            });
+            list.querySelectorAll('[data-fm-del]').forEach(btn => {
+                btn.addEventListener('click', e => { e.stopPropagation(); deleteCustomFolderWithConfirm(btn.dataset.fmDel); });
+            });
+        }
+
+        if (footer) {
+            if (fmBulkMode) {
+                const allSel = filtered.length > 0 && filtered.every(f => fmBulkSelectedIds.has(f.id));
+                footer.innerHTML = `
+                  <button type="button" class="btn btn-sm" id="fmSelectAllBtn">${allSel ? 'لغو انتخاب همه' : `انتخاب همه (${filtered.length})`}</button>
+                  <button type="button" class="btn btn-sm btn-danger" id="fmDeleteSelBtn" ${fmBulkSelectedIds.size ? '' : 'disabled'}>🗑 حذف ${fmBulkSelectedIds.size} پوشه</button>
+                `;
+                footer.querySelector('#fmSelectAllBtn')?.addEventListener('click', () => {
+                    if (allSel) filtered.forEach(f => fmBulkSelectedIds.delete(f.id));
+                    else filtered.forEach(f => fmBulkSelectedIds.add(f.id));
+                    renderFolderManagerModal();
+                });
+                footer.querySelector('#fmDeleteSelBtn')?.addEventListener('click', () => deleteMultipleCustomFoldersWithConfirm(fmBulkSelectedIds));
+            } else {
+                footer.innerHTML = `
+                  <button type="button" class="btn btn-sm" id="fmCloseFooterBtn">بستن</button>
+                  <button type="button" class="btn btn-sm btn-primary" id="fmNewFolderBtn">＋ ساخت پوشه جدید</button>
+                `;
+                footer.querySelector('#fmCloseFooterBtn')?.addEventListener('click', closeFolderManagerModal);
+                footer.querySelector('#fmNewFolderBtn')?.addEventListener('click', () => openCustomFolderModal(null));
+            }
+        }
+    }
+
+    // ─── Bulk Assign Words → Multiple Folders Modal ────────────────────
+    function openBulkAssignModal(wordIds) {
+        const modal = document.getElementById('modalBulkAssign');
+        if (!modal) return;
+        baWordIds = wordIds.slice();
+        baPendingOps = new Map();
+        baLimit = CF_CHUNK_SIZE;
+        const searchEl = document.getElementById('baSearchInput');
+        if (searchEl) searchEl.value = '';
+        const newNameEl = document.getElementById('baQuickFolderName');
+        if (newNameEl) newNameEl.value = '';
+        document.getElementById('baSearchClear')?.classList.add('hidden');
+        renderBulkAssignModal();
+        modal.classList.add('active');
+        document.body.classList.add('locked');
+    }
+
+    function closeBulkAssignModal() {
+        document.getElementById('modalBulkAssign')?.classList.remove('active');
+        syncBodyScrollLock();
+        baPendingOps.clear();
+    }
+
+    function buildWordFolderItem(w) {
+        const lessonNow = getLesson();
+        return {
+            id: 'fi-' + uid(),
+            type: 'word',
+            refId: w.id,
+            bookId: state.activeBookId || '',
+            lessonId: lessonNow ? lessonNow.id : '',
+            lessonTitle: lessonNow ? lessonNow.title : '',
+            source: 'لغت' + (lessonNow ? ' · ' + lessonNow.title : ''),
+            de: getFullGermanWord(w),
+            fa: w.fa || '',
+            art: w.art || '',
+            plural: w.plural || '',
+            audio: w.audio || '',
+            ex: w.ex || '',
+            exMean: w.exMean || '',
+            note: '',
+            addedAt: Date.now()
+        };
+    }
+
+    function renderBulkAssignModal() {
+        const list = document.getElementById('baList');
+        const preview = document.getElementById('baPreview');
+        const moreWrap = document.getElementById('baLoadMoreWrap');
+        const applyBtn = document.getElementById('baApplyBtn');
+        const titleEl = document.getElementById('baTitle');
+        const hintEl = document.getElementById('baHint');
+        if (!list) return;
+
+        const idSet = new Set(baWordIds);
+        const selWords = getWords().filter(w => idSet.has(w.id));
+        const totalWords = selWords.length;
+        if (titleEl) titleEl.textContent = `📁 افزودن ${totalWords} لغت به پوشه‌ها`;
+
+        if (preview) {
+            const sample = selWords.slice(0, 5).map(w => `<span class="ba-word-chip" dir="ltr">${esc(getFullGermanWord(w))}</span>`).join('');
+            const extra = totalWords > 5 ? `<span class="ba-word-chip is-more">＋${totalWords - 5} دیگر</span>` : '';
+            preview.innerHTML = sample + extra;
+        }
+
+        const selWordRefs = selWords.map(w => ({ id: w.id, norm: normItemText(getFullGermanWord(w)) }));
+        const search = (document.getElementById('baSearchInput')?.value || '').trim().toLowerCase();
+        const sortMode = document.getElementById('baSortSelect')?.value || 'pinned';
+        document.getElementById('baSearchClear')?.classList.toggle('hidden', !search);
+
+        let folders = getCustomFolders();
+        if (search) folders = folders.filter(f => (f.name || '').toLowerCase().includes(search));
+        folders = sortCustomFolders(folders, sortMode);
+
+        if (!folders.length) {
+            list.innerHTML = `<div class="empty" style="padding:20px 10px;">${getCustomFolders().length ? 'پوشه‌ای با این نام پیدا نشد.' : 'هنوز پوشه‌ای ندارید — پایین یک پوشه جدید بسازید.'}</div>`;
+            if (moreWrap) moreWrap.classList.add('hidden');
+        } else {
+            const shown = folders.slice(0, baLimit);
+            list.innerHTML = shown.map(f => {
+                const items = Array.isArray(f.items) ? f.items : [];
+                const refSet = new Set();
+                const deSet = new Set();
+                for (let j = 0; j < items.length; j++) {
+                    const it = items[j];
+                    if (it && it.type === 'word') {
+                        if (it.refId) refSet.add(it.refId);
+                        const nm = normItemText(it.de);
+                        if (nm) deSet.add(nm);
+                    }
+                }
+                let inCount = 0;
+                for (let k = 0; k < selWordRefs.length; k++) {
+                    const sw = selWordRefs[k];
+                    if ((sw.id && refSet.has(sw.id)) || (sw.norm && deSet.has(sw.norm))) inCount++;
+                }
+                const origState = inCount === 0 ? 'none' : (inCount === totalWords ? 'all' : 'partial');
+                const op = baPendingOps.get(f.id) || null;
+                let rowCls = origState;
+                let badgeTxt = origState === 'all' ? '✓ همه داخلند' : (origState === 'partial' ? `${inCount} از ${totalWords}` : '');
+                let checkChar = origState === 'all' ? '✓' : (origState === 'partial' ? '−' : '');
+                if (op === 'add') {
+                    rowCls = 'pending-add';
+                    badgeTxt = '＋ افزودن همه';
+                    checkChar = '✓';
+                } else if (op === 'remove') {
+                    rowCls = 'pending-remove';
+                    badgeTxt = '− حذف همه';
+                    checkChar = '✕';
+                }
+                const col = safeCoverColor(f.color);
+                return `<div class="fm-row ba-row ${rowCls}" data-ba-folder="${esc(f.id)}" data-orig="${origState}" style="--cf-color:${esc(col)};">
+                  <span class="ba-check">${checkChar}</span>
+                  <span class="cf-color-dot" style="--cf-color:${esc(col)};"></span>
+                  <div class="fm-row-info">
+                    <div class="fm-row-name">${f.pinned ? '<span class="wf-pin-mark">📌</span>' : ''}${esc(f.name)}</div>
+                    <div class="fm-row-sub">${items.length} مورد کل</div>
+                  </div>
+                  ${badgeTxt ? `<span class="ba-status-badge">${badgeTxt}</span>` : ''}
+                </div>`;
+            }).join('');
+
+            if (moreWrap) {
+                const rem = folders.length - shown.length;
+                if (rem > 0) {
+                    moreWrap.classList.remove('hidden');
+                    moreWrap.innerHTML = `<button type="button" class="btn btn-sm" id="baLoadMoreBtn">نمایش بیشتر (${rem} پوشه باقی‌مانده)</button>`;
+                    moreWrap.querySelector('#baLoadMoreBtn')?.addEventListener('click', () => {
+                        baLimit += CF_CHUNK_SIZE;
+                        renderBulkAssignModal();
+                    });
+                } else {
+                    moreWrap.classList.add('hidden');
+                    moreWrap.innerHTML = '';
+                }
+            }
+
+            list.querySelectorAll('[data-ba-folder]').forEach(row => {
+                row.addEventListener('click', () => {
+                    const fid = row.dataset.baFolder;
+                    const orig = row.dataset.orig;
+                    const curOp = baPendingOps.get(fid);
+                    if (orig === 'all') {
+                        if (curOp === 'remove') baPendingOps.delete(fid);
+                        else baPendingOps.set(fid, 'remove');
+                    } else if (orig === 'none') {
+                        if (curOp === 'add') baPendingOps.delete(fid);
+                        else baPendingOps.set(fid, 'add');
+                    } else {
+                        // partial cycles: add all -> remove all -> unchanged
+                        if (!curOp) baPendingOps.set(fid, 'add');
+                        else if (curOp === 'add') baPendingOps.set(fid, 'remove');
+                        else baPendingOps.delete(fid);
+                    }
+                    renderBulkAssignModal();
+                });
+            });
+        }
+
+        const changes = baPendingOps.size;
+        if (hintEl) hintEl.textContent = changes ? `${changes} تغییر آماده اعمال` : 'روی هر پوشه بزنید';
+        if (applyBtn) {
+            applyBtn.disabled = changes === 0;
+            applyBtn.textContent = changes ? `اعمال تغییرات (${changes} پوشه)` : 'اعمال تغییرات';
+        }
+    }
+
+    function applyBulkAssignChanges() {
+        if (!baPendingOps.size) return;
+        const idSet = new Set(baWordIds);
+        const selWords = getWords().filter(w => idSet.has(w.id));
+        const targetItems = selWords.map(w => ({ w, type: 'word', refId: w.id, de: getFullGermanWord(w) }));
+        let addedOps = 0;
+        let removedOps = 0;
+        baPendingOps.forEach((op, fid) => {
+            const f = getCustomFolder(fid);
+            if (!f) return;
+            if (!Array.isArray(f.items)) f.items = [];
+            if (op === 'add') {
+                targetItems.forEach(ti => {
+                    if (!f.items.some(it => itemsMatch(it, ti))) {
+                        f.items.unshift(buildWordFolderItem(ti.w));
+                        addedOps++;
+                    }
+                });
+            } else if (op === 'remove') {
+                const before = f.items.length;
+                f.items = f.items.filter(it => !targetItems.some(ti => itemsMatch(it, ti)));
+                removedOps += (before - f.items.length);
+            }
+        });
+        save();
+        const folderCount = baPendingOps.size;
+        closeBulkAssignModal();
+        renderWordTable();
+        renderCards();
+        renderFoldersTab();
+        toast(`✅ تغییرات روی ${folderCount} پوشه اعمال شد (${addedOps ? `+${addedOps} افزودن` : ''}${addedOps && removedOps ? ' · ' : ''}${removedOps ? `−${removedOps} حذف` : ''})`, 'success');
     }
 
     function renderFoldersTab() {
@@ -10569,6 +12306,12 @@
         const detailView = document.getElementById('cfDetailView');
         if (!homeView || !detailView) return;
 
+        if (cfSelectedFolderId === '__unsorted__') {
+            homeView.classList.add('hidden');
+            detailView.classList.remove('hidden');
+            renderUnsortedSavedDetail();
+            return;
+        }
         if (cfSelectedFolderId && getCustomFolder(cfSelectedFolderId)) {
             homeView.classList.add('hidden');
             detailView.classList.remove('hidden');
@@ -10580,47 +12323,129 @@
         homeView.classList.remove('hidden');
 
         const grid = document.getElementById('cfFoldersGrid');
+        const statsBar = document.getElementById('cfStatsBar');
+        const bulkBar = document.getElementById('cfBulkBar');
+        const moreWrap = document.getElementById('cfLoadMoreWrap');
+        const bulkToggle = document.getElementById('cfBulkToggleBtn');
         if (!grid) return;
+
+        if (bulkToggle) {
+            bulkToggle.textContent = cfBulkMode ? '✓ پایان انتخاب' : '☑️ انتخاب چندتایی';
+            bulkToggle.classList.toggle('btn-primary', cfBulkMode);
+        }
+
+        const allFolders = getCustomFolders();
         const search = (document.getElementById('cfSearchInput')?.value || '').trim().toLowerCase();
         const typeFilter = document.getElementById('cfTypeFilter')?.value || 'all';
-        const folders = getCustomFolders().filter(f => {
-            if (typeFilter !== 'all') {
-                const hasType = (f.items || []).some(it => it.type === typeFilter);
-                if (!hasType) return false;
+        const sortMode = document.getElementById('cfSortSelect')?.value || 'pinned';
+
+        let folders = allFolders.filter(f => {
+            const items = Array.isArray(f.items) ? f.items : [];
+            if (typeFilter === 'pinned' && !f.pinned) return false;
+            if (typeFilter === 'empty' && items.length > 0) return false;
+            if (typeFilter !== 'all' && typeFilter !== 'pinned' && typeFilter !== 'empty') {
+                if (!items.some(it => it.type === typeFilter)) return false;
             }
             if (!search) return true;
             if ((f.name || '').toLowerCase().includes(search)) return true;
-            return (f.items || []).some(it =>
+            return items.some(it =>
                 (it.de || '').toLowerCase().includes(search) ||
                 (it.fa || '').toLowerCase().includes(search) ||
                 (it.source || '').toLowerCase().includes(search) ||
                 (it.note || '').toLowerCase().includes(search)
             );
         });
+        folders = sortCustomFolders(folders, sortMode);
 
-        if (!folders.length) {
-            const total = getCustomFolders().length;
+        // Clean stale selected IDs
+        const validSet = new Set(allFolders.map(f => f.id));
+        [...cfBulkSelectedIds].forEach(id => { if (!validSet.has(id)) cfBulkSelectedIds.delete(id); });
+
+        if (statsBar) {
+            const pinnedCnt = allFolders.filter(f => f.pinned).length;
+            const totalItems = allFolders.reduce((s, f) => s + (Array.isArray(f.items) ? f.items.length : 0), 0);
+            statsBar.innerHTML = allFolders.length
+                ? `<span><strong>${allFolders.length}</strong> پوشه</span><span>·</span><span><strong>${totalItems}</strong> مورد ذخیره‌شده</span>${pinnedCnt ? `<span>·</span><span>📌 <strong>${pinnedCnt}</strong> پین‌شده</span>` : ''}${folders.length !== allFolders.length ? `<span>·</span><span>نتیجه فیلتر: <strong>${folders.length}</strong></span>` : ''}`
+                : '';
+        }
+
+        if (bulkBar) {
+            bulkBar.classList.toggle('hidden', !cfBulkMode);
+            if (cfBulkMode) {
+                const allSel = folders.length > 0 && folders.every(f => cfBulkSelectedIds.has(f.id));
+                bulkBar.innerHTML = `
+                  <div class="cf-inline-bulk-left">
+                    <span><strong>${cfBulkSelectedIds.size}</strong> پوشه انتخاب شد</span>
+                    <button type="button" class="btn btn-sm" id="cfBulkSelectAllBtn">${allSel ? 'لغو انتخاب همه' : `انتخاب همه (${folders.length})`}</button>
+                    ${cfBulkSelectedIds.size ? `<button type="button" class="btn btn-sm" id="cfBulkClearBtn">پاک کردن</button>` : ''}
+                  </div>
+                  <div class="cf-inline-bulk-right">
+                    <button type="button" class="btn btn-sm btn-danger" id="cfBulkDeleteBtn" ${cfBulkSelectedIds.size ? '' : 'disabled'}>🗑 حذف ${cfBulkSelectedIds.size} پوشه</button>
+                  </div>
+                `;
+                bulkBar.querySelector('#cfBulkSelectAllBtn')?.addEventListener('click', () => {
+                    if (allSel) folders.forEach(f => cfBulkSelectedIds.delete(f.id));
+                    else folders.forEach(f => cfBulkSelectedIds.add(f.id));
+                    renderFoldersTab();
+                });
+                bulkBar.querySelector('#cfBulkClearBtn')?.addEventListener('click', () => {
+                    cfBulkSelectedIds.clear();
+                    renderFoldersTab();
+                });
+                bulkBar.querySelector('#cfBulkDeleteBtn')?.addEventListener('click', () => deleteMultipleCustomFoldersWithConfirm(cfBulkSelectedIds));
+            }
+        }
+
+        const unsortedItems = getUnsortedSavedItems();
+        const showUnsortedCard = unsortedItems.length > 0 && !cfBulkMode;
+        const unsortedCardHtml = showUnsortedCard
+            ? `<div class="cf-folder-card cf-unsorted-card" data-open-unsorted="true" style="--cf-color:#f59e0b;">
+                <div class="cf-folder-card-top">
+                  <span class="cf-color-dot lg" style="--cf-color:#f59e0b;"></span>
+                  <div class="cf-folder-actions">
+                    <button type="button" class="cf-icon-btn" data-fc-unsorted="true" title="تمرین کارت پشت و رو">🃏</button>
+                    <button type="button" class="cf-icon-btn" data-play-unsorted="true" title="پخش پیوسته">▶</button>
+                  </div>
+                </div>
+                <div class="cf-folder-name">بدون پوشه (موارد آزاد)</div>
+                <div class="cf-folder-meta">
+                  <span>${unsortedItems.length} مورد محفوظ‌شده</span>
+                </div>
+              </div>`
+            : '';
+
+        if (!folders.length && !showUnsortedCard) {
             grid.innerHTML = `<div class="empty" style="grid-column:1/-1;">
-              ${total ? 'نتیجه‌ای با این فیلتر پیدا نشد.' : 'هنوز مجموعه‌ای نساختی! روی «➕ مجموعه جدید» بزن یا کنار هر لغت و جمله آیکون ذخیره را لمس کن.'}
+              ${allFolders.length ? 'نتیجه‌ای با این فیلتر پیدا نشد.' : 'هنوز مجموعه‌ای نساختی! روی «➕ مجموعه جدید» بزن یا کنار هر لغت و جمله آیکون ذخیره را لمس کن.'}
             </div>`;
+            if (moreWrap) moreWrap.classList.add('hidden');
             return;
         }
 
-        grid.innerHTML = folders.map(f => {
+        const shown = folders.slice(0, cfHomeLimit);
+        grid.innerHTML = unsortedCardHtml + shown.map(f => {
             const items = Array.isArray(f.items) ? f.items : [];
             const wCount = items.filter(x => x.type === 'word').length;
             const sCount = items.filter(x => x.type === 'sentence' || x.type === 'example').length;
             const color = safeCoverColor(f.color);
-            return `<div class="cf-folder-card" data-open-cf="${esc(f.id)}" style="--cf-color:${color};">
+            const isSel = cfBulkMode && cfBulkSelectedIds.has(f.id);
+            return `<div class="cf-folder-card${cfBulkMode ? ' is-select-mode' : ''}${isSel ? ' is-selected' : ''}" data-open-cf="${esc(f.id)}" style="--cf-color:${color};">
               <div class="cf-folder-card-top">
-                <div class="cf-folder-icon-wrap">${f.emoji && f.emoji !== '📁' ? esc(f.emoji) : bookmarkIconSvg(true, 18)}</div>
+                <div class="cf-folder-card-lead">
+                  ${cfBulkMode ? `<input type="checkbox" class="wb-check" data-cf-bulk-check="${esc(f.id)}" ${isSel ? 'checked' : ''} aria-label="انتخاب ${esc(f.name)}">` : ''}
+                  <span class="cf-color-dot lg" style="--cf-color:${color};"></span>
+                </div>
                 <div class="cf-folder-actions">
-                  ${items.length ? `<button type="button" class="cf-icon-btn" data-play-cf="${esc(f.id)}" title="پخش پیوسته">▶</button>` : ''}
-                  <button type="button" class="cf-icon-btn" data-edit-cf="${esc(f.id)}" title="ویرایش">✏️</button>
-                  <button type="button" class="cf-icon-btn danger" data-del-cf="${esc(f.id)}" title="حذف">🗑</button>
+                  ${cfBulkMode ? '' : `
+                    <button type="button" class="cf-icon-btn${f.pinned ? ' is-pinned' : ''}" data-pin-cf="${esc(f.id)}" title="${f.pinned ? 'برداشتن پین' : 'پین کردن'}">📌</button>
+                    ${items.length ? `<button type="button" class="cf-icon-btn" data-fc-cf="${esc(f.id)}" title="تمرین کارت پشت و رو">🃏</button>` : ''}
+                    ${items.length ? `<button type="button" class="cf-icon-btn" data-play-cf="${esc(f.id)}" title="پخش پیوسته">▶</button>` : ''}
+                    <button type="button" class="cf-icon-btn" data-edit-cf="${esc(f.id)}" title="ویرایش">✏️</button>
+                    <button type="button" class="cf-icon-btn danger" data-del-cf="${esc(f.id)}" title="حذف">🗑</button>
+                  `}
                 </div>
               </div>
-              <div class="cf-folder-name">${esc(f.name)}</div>
+              <div class="cf-folder-name">${f.pinned ? '<span class="wf-pin-mark">📌</span>' : ''}${esc(f.name)}</div>
               <div class="cf-folder-meta">
                 <span>${items.length} مورد</span>
                 ${wCount ? `<span>· ${wCount} لغت</span>` : ''}
@@ -10629,12 +12454,72 @@
             </div>`;
         }).join('');
 
+        grid.querySelector('[data-open-unsorted]')?.addEventListener('click', e => {
+            if (e.target.closest('button')) return;
+            cfSelectedFolderId = '__unsorted__';
+            cfDetailTypeFilter = 'all';
+            renderFoldersTab();
+        });
+        grid.querySelector('[data-fc-unsorted]')?.addEventListener('click', e => {
+            e.stopPropagation();
+            openFolderFlashcards(unsortedItems, 'بدون پوشه (موارد آزاد)');
+        });
+        grid.querySelector('[data-play-unsorted]')?.addEventListener('click', e => {
+            e.stopPropagation();
+            startFolderSeqPlayback('__unsorted__', unsortedItems);
+        });
+        grid.querySelectorAll('[data-fc-cf]').forEach(btn => {
+            btn.addEventListener('click', e => {
+                e.stopPropagation();
+                const f = getCustomFolder(btn.dataset.fcCf);
+                if (f && Array.isArray(f.items) && f.items.length) openFolderFlashcards(f.items, f.name);
+            });
+        });
+
+        if (moreWrap) {
+            const rem = folders.length - shown.length;
+            if (rem > 0) {
+                moreWrap.classList.remove('hidden');
+                moreWrap.innerHTML = `<button type="button" class="btn btn-sm" id="cfHomeLoadMoreBtn">نمایش بیشتر (${rem} پوشه باقی‌مانده)</button>`;
+                moreWrap.querySelector('#cfHomeLoadMoreBtn')?.addEventListener('click', () => {
+                    cfHomeLimit += CF_CHUNK_SIZE;
+                    renderFoldersTab();
+                });
+            } else {
+                moreWrap.classList.add('hidden');
+                moreWrap.innerHTML = '';
+            }
+        }
+
+        grid.querySelectorAll('[data-cf-bulk-check]').forEach(cb => {
+            cb.addEventListener('click', e => {
+                e.stopPropagation();
+                const id = cb.dataset.cfBulkCheck;
+                if (cb.checked) cfBulkSelectedIds.add(id);
+                else cfBulkSelectedIds.delete(id);
+                renderFoldersTab();
+            });
+        });
+
         grid.querySelectorAll('[data-open-cf]').forEach(card => {
             card.addEventListener('click', e => {
-                if (e.target.closest('button')) return;
+                if (e.target.closest('button') || e.target.closest('input')) return;
+                if (cfBulkMode) {
+                    const id = card.dataset.openCf;
+                    if (cfBulkSelectedIds.has(id)) cfBulkSelectedIds.delete(id);
+                    else cfBulkSelectedIds.add(id);
+                    renderFoldersTab();
+                    return;
+                }
                 cfSelectedFolderId = card.dataset.openCf;
                 cfDetailTypeFilter = 'all';
                 renderFoldersTab();
+            });
+        });
+        grid.querySelectorAll('[data-pin-cf]').forEach(btn => {
+            btn.addEventListener('click', e => {
+                e.stopPropagation();
+                togglePinCustomFolder(btn.dataset.pinCf);
             });
         });
         grid.querySelectorAll('[data-play-cf]').forEach(btn => {
@@ -10650,15 +12535,9 @@
             });
         });
         grid.querySelectorAll('[data-del-cf]').forEach(btn => {
-            btn.addEventListener('click', async e => {
+            btn.addEventListener('click', e => {
                 e.stopPropagation();
-                const f = getCustomFolder(btn.dataset.delCf);
-                if (!f) return;
-                if (!(await appConfirm(`حذف مجموعه «${f.name}» و ${f.items?.length || 0} مورد داخل آن؟`))) return;
-                state.customFolders = getCustomFolders().filter(x => x.id !== f.id);
-                save();
-                renderFoldersTab();
-                toast('مجموعه حذف شد', 'success');
+                deleteCustomFolderWithConfirm(btn.dataset.delCf);
             });
         });
     }
@@ -10675,13 +12554,16 @@
           <div class="cf-detail-head">
             <div class="cf-detail-title-wrap">
               <button type="button" class="btn btn-sm" id="cfBackBtn">→ برگشت</button>
-              <span style="font-size:22px;display:inline-flex;align-items:center;">${folder.emoji && folder.emoji !== '📁' ? esc(folder.emoji) : bookmarkIconSvg(true, 20)}</span>
-              <h4 class="cf-detail-title">${esc(folder.name)}</h4>
+              <span class="cf-color-dot lg" style="--cf-color:${esc(safeCoverColor(folder.color))};"></span>
+              <h4 class="cf-detail-title">${folder.pinned ? '📌 ' : ''}${esc(folder.name)}</h4>
             </div>
             <div class="cf-detail-tools">
-              ${items.length ? `<button type="button" class="btn btn-sm btn-primary" id="cfDetailPlayBtn">▶ پخش پیوسته</button>` : ''}
+              ${items.length ? `<button type="button" class="btn btn-sm btn-primary" id="cfDetailFcBtn">🃏 تمرین کارت پشت و رو</button>` : ''}
+              ${items.length ? `<button type="button" class="btn btn-sm" id="cfDetailPlayBtn">▶ پخش پیوسته</button>` : ''}
+              <button type="button" class="btn btn-sm" id="cfDetailPinBtn">${folder.pinned ? '📌 برداشتن پین' : '📌 پین'}</button>
               <button type="button" class="btn btn-sm" id="cfDetailEditBtn">✏️ ویرایش</button>
               <button type="button" class="btn btn-sm" id="cfDetailExportBtn">📤 خروجی</button>
+              <button type="button" class="btn btn-sm" id="cfDetailDeleteBtn" style="color:var(--danger);">🗑 حذف پوشه</button>
             </div>
           </div>
           <div class="cf-filter-chips">
@@ -10710,7 +12592,7 @@
                   <button type="button" class="btn btn-sm" data-cfi-speak="${esc(it.id)}">🔊 پخش</button>
                   <button type="button" class="btn btn-sm" data-cfi-copy="${esc(it.id)}">📋 کپی</button>
                   <button type="button" class="btn btn-sm" data-cfi-grammar="${esc(it.id)}">📖 گرامر</button>
-                  <button type="button" class="btn btn-sm" data-cfi-manage="${esc(it.id)}" style="display:inline-flex;align-items:center;gap:4px;">${bookmarkIconSvg(true, 13)} ذخیره</button>
+                  <button type="button" class="btn btn-sm cf-detail-save-btn has-folders" data-cfi-manage="${esc(it.id)}" style="--bm-color:${esc(safeCoverColor(folder.color))};">${bookmarkIconSvg(true, 13)} ذخیره</button>
                   <button type="button" class="btn btn-sm" data-cfi-del="${esc(it.id)}" style="color:var(--danger);">🗑 حذف</button>
                 </div>
               </div>`).join('') + `</div>`;
@@ -10719,11 +12601,14 @@
         wireClickableWords(detailView);
 
         document.getElementById('cfBackBtn')?.addEventListener('click', () => { cfSelectedFolderId = null; renderFoldersTab(); });
+        document.getElementById('cfDetailPinBtn')?.addEventListener('click', () => { togglePinCustomFolder(folder.id); renderCustomFolderDetail(folder.id); });
         document.getElementById('cfDetailEditBtn')?.addEventListener('click', () => openCustomFolderModal(folder.id));
+        document.getElementById('cfDetailDeleteBtn')?.addEventListener('click', () => deleteCustomFolderWithConfirm(folder.id));
         document.getElementById('cfDetailExportBtn')?.addEventListener('click', () => {
             exportData(folder, `folder-${(folder.name || 'custom').replace(/[^\w\u0600-\u06FF-]+/g, '_')}.json`);
             toast('📤 خروجی پوشه آماده شد', 'success');
         });
+        document.getElementById('cfDetailFcBtn')?.addEventListener('click', () => openFolderFlashcards(items, folder.name));
         document.getElementById('cfDetailPlayBtn')?.addEventListener('click', () => startFolderSeqPlayback(folder.id, items));
         detailView.querySelectorAll('[data-cf-dt]').forEach(ch => {
             ch.addEventListener('click', () => { cfDetailTypeFilter = ch.dataset.cfDt; renderCustomFolderDetail(folder.id); });
@@ -10745,7 +12630,7 @@
         detailView.querySelectorAll('[data-cfi-grammar]').forEach(btn => {
             btn.addEventListener('click', () => {
                 const it = allItems.find(x => x.id === btn.dataset.cfiGrammar);
-                if (it) openGrammarExplainModal(it.de, it.fa || '');
+                if (it) openGrammarExplainModal(it.de, it.fa || '', it.refId ? { id: it.refId, de: it.de, fa: it.fa } : null, it.lessonId);
             });
         });
         detailView.querySelectorAll('[data-cfi-manage]').forEach(btn => {
@@ -10758,16 +12643,422 @@
             btn.addEventListener('click', () => {
                 folder.items = allItems.filter(x => x.id !== btn.dataset.cfiDel);
                 save();
+                renderWordTable();
+                renderCards();
                 renderCustomFolderDetail(folder.id);
                 toast('از پوشه حذف شد', 'warning');
             });
         });
     }
 
+    function renderUnsortedSavedDetail() {
+        const detailView = document.getElementById('cfDetailView');
+        if (!detailView) return;
+        const allItems = getUnsortedSavedItems();
+        if (!allItems.length) {
+            cfSelectedFolderId = null;
+            renderFoldersTab();
+            return;
+        }
+        const items = cfDetailTypeFilter === 'all' ? allItems : allItems.filter(it => it.type === cfDetailTypeFilter);
+        const typeNames = { word: '📝 لغت', sentence: '💬 جمله', example: '📌 مثال' };
+
+        let html = `
+          <div class="cf-detail-head">
+            <div class="cf-detail-title-wrap">
+              <button type="button" class="btn btn-sm" id="cfBackBtn">→ برگشت</button>
+              <span class="cf-color-dot lg" style="--cf-color:#f59e0b;"></span>
+              <h4 class="cf-detail-title">بدون پوشه (موارد آزاد)</h4>
+            </div>
+            <div class="cf-detail-tools">
+              ${items.length ? `<button type="button" class="btn btn-sm btn-primary" id="cfUnsortedFcBtn">🃏 تمرین کارت پشت و رو</button>` : ''}
+              ${items.length ? `<button type="button" class="btn btn-sm" id="cfUnsortedPlayBtn">▶ پخش پیوسته</button>` : ''}
+              <button type="button" class="btn btn-sm" id="cfUnsortedClearBtn" style="color:var(--danger);">🗑 پاک کردن همه</button>
+            </div>
+          </div>
+          <p class="cf-subtitle" style="margin-bottom:10px;">این موارد پس از حذف پوشه حفظ شده‌اند. می‌توانید هر کدام را به یک پوشه جدید منتقل کنید یا همین‌جا تمرین کنید.</p>
+          <div class="cf-filter-chips">
+            <button type="button" class="cf-chip ${cfDetailTypeFilter === 'all' ? 'active' : ''}" data-cf-dt="all">همه (${allItems.length})</button>
+            <button type="button" class="cf-chip ${cfDetailTypeFilter === 'word' ? 'active' : ''}" data-cf-dt="word">📝 لغات (${allItems.filter(x => x.type === 'word').length})</button>
+            <button type="button" class="cf-chip ${cfDetailTypeFilter === 'sentence' ? 'active' : ''}" data-cf-dt="sentence">💬 جملات (${allItems.filter(x => x.type === 'sentence').length})</button>
+            <button type="button" class="cf-chip ${cfDetailTypeFilter === 'example' ? 'active' : ''}" data-cf-dt="example">📌 مثال‌ها (${allItems.filter(x => x.type === 'example').length})</button>
+          </div>`;
+
+        if (!items.length) {
+            html += `<div class="empty">موردی در این فیلتر وجود ندارد.</div>`;
+        } else {
+            html += `<div class="cf-items-list">` + items.map((it, idx) => `
+              <div class="cf-item-card" data-cf-item-id="${esc(it.id)}" data-cf-item-idx="${idx}">
+                <div class="cf-item-top">
+                  <div class="cf-item-source">
+                    <span class="cf-type-tag">${typeNames[it.type] || '📄 مورد'}</span>
+                    ${it.source ? `<span>${esc(it.source)}</span>` : ''}
+                  </div>
+                </div>
+                <div class="cf-item-de">${highlightClickableWords(it.de || '')}</div>
+                ${it.fa ? `<div class="cf-item-fa">${esc(it.fa)}</div>` : ''}
+                <div class="cf-item-actions">
+                  <button type="button" class="btn btn-sm" data-ufi-speak="${esc(it.id)}">🔊 پخش</button>
+                  <button type="button" class="btn btn-sm btn-primary" data-ufi-move="${esc(it.id)}">📁 انتقال به پوشه</button>
+                  <button type="button" class="btn btn-sm" data-ufi-del="${esc(it.id)}" style="color:var(--danger);">🗑 حذف</button>
+                </div>
+              </div>`).join('') + `</div>`;
+        }
+        detailView.innerHTML = html;
+        wireClickableWords(detailView);
+
+        document.getElementById('cfBackBtn')?.addEventListener('click', () => { cfSelectedFolderId = null; renderFoldersTab(); });
+        document.getElementById('cfUnsortedFcBtn')?.addEventListener('click', () => openFolderFlashcards(items, 'بدون پوشه (موارد آزاد)'));
+        document.getElementById('cfUnsortedPlayBtn')?.addEventListener('click', () => startFolderSeqPlayback('__unsorted__', items));
+        document.getElementById('cfUnsortedClearBtn')?.addEventListener('click', async () => {
+            if (!(await appConfirm(`پاک کردن دائمی همه ${allItems.length} مورد آزاد از ذخیره‌شده‌ها؟`, 'پاک کردن همه'))) return;
+            state.unsortedSavedItems = [];
+            save();
+            cfSelectedFolderId = null;
+            renderFoldersTab();
+            toast('موارد آزاد پاک شدند', 'warning');
+        });
+        detailView.querySelectorAll('[data-cf-dt]').forEach(ch => {
+            ch.addEventListener('click', () => { cfDetailTypeFilter = ch.dataset.cfDt; renderUnsortedSavedDetail(); });
+        });
+        detailView.querySelectorAll('[data-ufi-speak]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const it = allItems.find(x => x.id === btn.dataset.ufiSpeak);
+                if (it) speak(it.de, it.audio);
+            });
+        });
+        detailView.querySelectorAll('[data-ufi-move]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const it = allItems.find(x => x.id === btn.dataset.ufiMove);
+                if (it) openSaveSheet(it, { showGrammar: it.type !== 'word', showMarks: false, allowEditFa: true, onChange: () => renderUnsortedSavedDetail() });
+            });
+        });
+        detailView.querySelectorAll('[data-ufi-del]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                state.unsortedSavedItems = allItems.filter(x => x.id !== btn.dataset.ufiDel);
+                save();
+                renderUnsortedSavedDetail();
+                toast('حذف شد', 'warning');
+            });
+        });
+    }
+
+    // ─── Saved Items Flip Flashcard Practice (3D Card) ─────────────────
+    const cfcState = {
+        active: false,
+        title: '',
+        sourceItems: [],
+        queue: [],
+        index: 0,
+        flipped: false,
+        dir: 'de-fa', // 'de-fa' | 'fa-de'
+        autoPlay: true,
+        results: new Map() // idx -> 'good' | 'medium' | 'bad'
+    };
+
+    function getAllUniqueSavedItemsForPractice() {
+        const list = [];
+        getUnsortedSavedItems().forEach(it => {
+            if (!list.some(x => itemsMatch(x, it))) list.push(it);
+        });
+        getCustomFolders().forEach(f => {
+            if (!Array.isArray(f.items)) return;
+            f.items.forEach(it => {
+                if (!list.some(x => itemsMatch(x, it))) list.push(it);
+            });
+        });
+        return list;
+    }
+
+    function openFolderFlashcards(items, title) {
+        const valid = (Array.isArray(items) ? items : []).filter(it => it && (it.de || it.fa));
+        if (!valid.length) {
+            toast('هنوز موردی برای تمرین کارت وجود ندارد', 'warning');
+            return;
+        }
+        cfcState.active = true;
+        cfcState.title = title || 'ذخیره‌شده‌ها';
+        cfcState.sourceItems = valid.slice();
+        cfcState.queue = valid.slice();
+        cfcState.index = 0;
+        cfcState.flipped = false;
+        cfcState.results = new Map();
+
+        const modal = document.getElementById('modalFolderFlashcards');
+        if (!modal) return;
+        document.getElementById('cfcTitle').textContent = `🃏 تمرین: ${cfcState.title}`;
+        modal.classList.add('active');
+        document.body.classList.add('locked');
+        renderFolderFlashcard();
+    }
+
+    function closeFolderFlashcards() {
+        cfcState.active = false;
+        document.getElementById('modalFolderFlashcards')?.classList.remove('active');
+        syncBodyScrollLock();
+    }
+
+    function renderFolderFlashcard() {
+        const body = document.getElementById('cfcBody');
+        const fill = document.getElementById('cfcProgressFill');
+        const progText = document.getElementById('cfcProgressText');
+        const dirBtn = document.getElementById('cfcDirBtn');
+        const apBtn = document.getElementById('cfcAutoPlayBtn');
+        if (!body) return;
+
+        if (dirBtn) dirBtn.textContent = cfcState.dir === 'de-fa' ? '🔄 آلمانی → فارسی' : '🔄 فارسی → آلمانی';
+        if (apBtn) apBtn.textContent = cfcState.autoPlay ? '🔊 پخش خودکار: روشن' : '🔇 پخش خودکار: خاموش';
+
+        const total = cfcState.queue.length;
+        if (cfcState.index >= total) {
+            // Summary screen
+            let good = 0, med = 0, bad = 0;
+            const hardItems = [];
+            cfcState.queue.forEach((it, i) => {
+                const r = cfcState.results.get(i);
+                if (r === 'good') good++;
+                else if (r === 'medium') { med++; hardItems.push(it); }
+                else { bad++; hardItems.push(it); }
+            });
+            if (fill) fill.style.width = '100%';
+            if (progText) progText.textContent = `${total} / ${total}`;
+            body.innerHTML = `<div class="cfc-summary">
+              <div class="cfc-sum-icon">🎉</div>
+              <h4>پایان دور تمرین!</h4>
+              <div class="cfc-sum-stats">
+                <span class="cfc-stat good">✔️ بلدم: ${good}</span>
+                <span class="cfc-stat med">⚠️ نصفه: ${med}</span>
+                <span class="cfc-stat bad">❌ بلد نبودم: ${bad}</span>
+              </div>
+              <div class="cfc-sum-actions">
+                ${hardItems.length ? `<button type="button" class="btn btn-primary" id="cfcRetryHardBtn">🎯 مرور موارد سخت (${hardItems.length})</button>` : ''}
+                <button type="button" class="btn" id="cfcRetryAllBtn">🔁 تمرین دوباره همه</button>
+                <button type="button" class="btn" id="cfcDoneBtn">بستن</button>
+              </div>
+            </div>`;
+            body.querySelector('#cfcRetryHardBtn')?.addEventListener('click', () => openFolderFlashcards(hardItems, cfcState.title));
+            body.querySelector('#cfcRetryAllBtn')?.addEventListener('click', () => openFolderFlashcards(cfcState.sourceItems, cfcState.title));
+            body.querySelector('#cfcDoneBtn')?.addEventListener('click', closeFolderFlashcards);
+            return;
+        }
+
+        const it = cfcState.queue[cfcState.index];
+        const pct = Math.round(((cfcState.index + 1) / total) * 100);
+        if (fill) fill.style.width = pct + '%';
+        if (progText) progText.textContent = `${cfcState.index + 1} / ${total}`;
+
+        const typeLabels = { word: '📝 لغت', sentence: '💬 جمله', example: '📌 مثال' };
+        const isDeFront = cfcState.dir === 'de-fa';
+        const frontText = isDeFront ? (it.de || '—') : (it.fa || '—');
+        const backText = isDeFront ? (it.fa || 'معنی ثبت نشده است') : (it.de || '—');
+        const frontDir = isDeFront ? 'ltr' : 'rtl';
+        const backDir = isDeFront ? 'rtl' : 'ltr';
+        const isLong = (isDeFront ? (it.de || '') : (it.fa || '')).length > 36;
+        const backLong = (isDeFront ? (it.fa || '') : (it.de || '')).length > 36;
+
+        body.innerHTML = `
+          <div class="cfc-scene" id="cfcScene">
+            <div class="cfc-card${cfcState.flipped ? ' is-flipped' : ''}" id="cfcCard" role="button" tabindex="0" aria-label="برگرداندن کارت">
+              <div class="cfc-face cfc-front">
+                <div class="cfc-face-top">
+                  <span class="cf-type-tag">${typeLabels[it.type] || '📄 مورد'}</span>
+                  ${isDeFront && it.art && it.art !== '–' ? `<span class="cfc-art-pill ${articleClass(it.art)}">${esc(it.art)}</span>` : ''}
+                  <button type="button" class="cfc-speak-btn" id="cfcSpeakFront" title="پخش تلفظ">🔊</button>
+                </div>
+                <div class="cfc-face-main${isLong ? ' is-long' : ''}" dir="${frontDir}">${esc(frontText)}</div>
+                <div class="cfc-tap-hint">برای دیدن پشت کارت لمس کنید</div>
+              </div>
+              <div class="cfc-face cfc-back">
+                <div class="cfc-face-top">
+                  <span class="cf-type-tag">پاسخ</span>
+                  <button type="button" class="cfc-speak-btn" id="cfcSpeakBack" title="پخش تلفظ">🔊</button>
+                </div>
+                <div class="cfc-face-main${backLong ? ' is-long' : ''}" dir="${backDir}">${esc(backText)}</div>
+                ${isDeFront && it.plural && it.plural !== '–' ? `<div class="cfc-extra-line" dir="ltr">Plural: ${esc(it.plural)}</div>` : ''}
+                ${it.ex ? `<div class="cfc-ex-box"><div dir="ltr">${esc(it.ex)}</div>${it.exMean ? `<div class="cfc-ex-fa">${esc(it.exMean)}</div>` : ''}</div>` : ''}
+                ${it.source ? `<div class="cfc-src-line">📍 ${esc(it.source)}</div>` : ''}
+                <div class="cfc-back-tools">
+                  ${it.type !== 'word' ? `<button type="button" class="btn btn-sm" id="cfcGrammarBtn">📖 گرامر</button>` : ''}
+                  <button type="button" class="btn btn-sm" id="cfcManageBtn">🔖 مدیریت پوشه</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="cfc-bottom">
+            <div class="cfc-rate-row${cfcState.flipped ? '' : ' hidden'}" id="cfcRateRow">
+              <button type="button" class="status-btn bad" data-cfc-rate="bad">❌ بلد نبودم</button>
+              <button type="button" class="status-btn medium" data-cfc-rate="medium">⚠️ نصفه</button>
+              <button type="button" class="status-btn good" data-cfc-rate="good">✔️ بلدم</button>
+            </div>
+            <button type="button" class="btn btn-primary cfc-flip-btn${cfcState.flipped ? ' hidden' : ''}" id="cfcFlipBtn">🔄 نمایش پاسخ</button>
+            <div class="cfc-nav-row">
+              <button type="button" class="btn btn-sm" id="cfcPrevBtn" ${cfcState.index === 0 ? 'disabled' : ''}>→ قبلی</button>
+              <button type="button" class="btn btn-sm" id="cfcNextBtn">بعدی ←</button>
+            </div>
+          </div>
+        `;
+
+        const flipCardInPlace = () => {
+            cfcState.flipped = !cfcState.flipped;
+            document.getElementById('cfcCard')?.classList.toggle('is-flipped', cfcState.flipped);
+            document.getElementById('cfcFlipBtn')?.classList.toggle('hidden', cfcState.flipped);
+            document.getElementById('cfcRateRow')?.classList.toggle('hidden', !cfcState.flipped);
+        };
+
+        document.getElementById('cfcCard')?.addEventListener('click', e => {
+            if (e.target.closest('button')) return;
+            flipCardInPlace();
+        });
+        document.getElementById('cfcFlipBtn')?.addEventListener('click', flipCardInPlace);
+        document.getElementById('cfcSpeakFront')?.addEventListener('click', e => { e.stopPropagation(); speak(it.de, it.audio); });
+        document.getElementById('cfcSpeakBack')?.addEventListener('click', e => { e.stopPropagation(); speak(it.de, it.audio); });
+        document.getElementById('cfcGrammarBtn')?.addEventListener('click', e => {
+            e.stopPropagation();
+            openGrammarExplainModal(it.de, it.fa || '', it.refId ? { id: it.refId, de: it.de, fa: it.fa } : null, it.lessonId);
+        });
+        document.getElementById('cfcManageBtn')?.addEventListener('click', e => {
+            e.stopPropagation();
+            openSaveSheet(it, { showGrammar: it.type !== 'word', showMarks: false, allowEditFa: true });
+        });
+        document.getElementById('cfcPrevBtn')?.addEventListener('click', () => {
+            if (cfcState.index > 0) {
+                cfcState.index--;
+                cfcState.flipped = false;
+                renderFolderFlashcard();
+            }
+        });
+        document.getElementById('cfcNextBtn')?.addEventListener('click', () => {
+            cfcState.index++;
+            cfcState.flipped = false;
+            renderFolderFlashcard();
+        });
+        body.querySelectorAll('[data-cfc-rate]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                cfcState.results.set(cfcState.index, btn.dataset.cfcRate);
+                cfcState.index++;
+                cfcState.flipped = false;
+                renderFolderFlashcard();
+            });
+        });
+
+        if (cfcState.autoPlay && !cfcState.flipped && isDeFront && it.de) {
+            try { speak(it.de, it.audio); } catch (e) { }
+        }
+    }
+
     function bindCustomFoldersEvents() {
         document.getElementById('cfCreateFolderBtn')?.addEventListener('click', () => openCustomFolderModal(null));
-        document.getElementById('cfSearchInput')?.addEventListener('input', () => renderFoldersTab());
-        document.getElementById('cfTypeFilter')?.addEventListener('change', () => renderFoldersTab());
+        document.getElementById('cfPracticeAllBtn')?.addEventListener('click', () => {
+            openFolderFlashcards(getAllUniqueSavedItemsForPractice(), 'همه ذخیره‌شده‌ها');
+        });
+        document.getElementById('cfcCloseBtn')?.addEventListener('click', closeFolderFlashcards);
+        document.getElementById('modalFolderFlashcards')?.addEventListener('click', e => {
+            if (e.target.id === 'modalFolderFlashcards') closeFolderFlashcards();
+        });
+        document.getElementById('cfcDirBtn')?.addEventListener('click', () => {
+            cfcState.dir = cfcState.dir === 'de-fa' ? 'fa-de' : 'de-fa';
+            cfcState.flipped = false;
+            renderFolderFlashcard();
+        });
+        document.getElementById('cfcShuffleBtn')?.addEventListener('click', () => {
+            cfcState.queue = shuffle(cfcState.queue.slice());
+            cfcState.index = 0;
+            cfcState.flipped = false;
+            cfcState.results = new Map();
+            renderFolderFlashcard();
+            toast('🎲 کارت‌ها بُر خوردند', 'success');
+        });
+        document.getElementById('cfcAutoPlayBtn')?.addEventListener('click', () => {
+            cfcState.autoPlay = !cfcState.autoPlay;
+            renderFolderFlashcard();
+        });
+        document.addEventListener('keydown', e => {
+            if (!cfcState.active) return;
+            if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
+            if (document.querySelector('#modalSaveSheet.active, #modalGrammarExplain.active')) return;
+            if (e.key === 'Escape') { closeFolderFlashcards(); return; }
+            if (cfcState.index >= cfcState.queue.length) return;
+            if (e.key === ' ' || e.key === 'Enter') {
+                e.preventDefault();
+                cfcState.flipped = !cfcState.flipped;
+                document.getElementById('cfcCard')?.classList.toggle('is-flipped', cfcState.flipped);
+                document.getElementById('cfcFlipBtn')?.classList.toggle('hidden', cfcState.flipped);
+                document.getElementById('cfcRateRow')?.classList.toggle('hidden', !cfcState.flipped);
+            } else if (e.key === 'ArrowLeft') {
+                cfcState.index++;
+                cfcState.flipped = false;
+                renderFolderFlashcard();
+            } else if (e.key === 'ArrowRight' && cfcState.index > 0) {
+                cfcState.index--;
+                cfcState.flipped = false;
+                renderFolderFlashcard();
+            }
+        });
+        document.getElementById('cfSearchInput')?.addEventListener('input', () => { cfHomeLimit = CF_CHUNK_SIZE; renderFoldersTab(); });
+        document.getElementById('cfTypeFilter')?.addEventListener('change', () => { cfHomeLimit = CF_CHUNK_SIZE; renderFoldersTab(); });
+        document.getElementById('cfSortSelect')?.addEventListener('change', () => { cfHomeLimit = CF_CHUNK_SIZE; renderFoldersTab(); });
+        document.getElementById('cfBulkToggleBtn')?.addEventListener('click', () => {
+            cfBulkMode = !cfBulkMode;
+            if (!cfBulkMode) cfBulkSelectedIds.clear();
+            renderFoldersTab();
+        });
+        document.getElementById('cfSaveSearchInput')?.addEventListener('input', () => { cfSaveLimit = CF_CHUNK_SIZE; renderSaveSheetFolders(); });
+
+        // Folder Manager modal events
+        document.getElementById('fmCloseBtn')?.addEventListener('click', closeFolderManagerModal);
+        document.getElementById('modalFolderManager')?.addEventListener('click', e => {
+            if (e.target.id === 'modalFolderManager') closeFolderManagerModal();
+        });
+        document.getElementById('fmSearchInput')?.addEventListener('input', () => { fmLimit = CF_CHUNK_SIZE; renderFolderManagerModal(); });
+        document.getElementById('fmSearchClear')?.addEventListener('click', () => {
+            const el = document.getElementById('fmSearchInput');
+            if (el) { el.value = ''; el.focus(); }
+            fmLimit = CF_CHUNK_SIZE;
+            renderFolderManagerModal();
+        });
+        document.getElementById('fmSortSelect')?.addEventListener('change', () => { fmLimit = CF_CHUNK_SIZE; renderFolderManagerModal(); });
+        document.getElementById('fmBulkToggleBtn')?.addEventListener('click', () => {
+            fmBulkMode = !fmBulkMode;
+            if (!fmBulkMode) fmBulkSelectedIds.clear();
+            renderFolderManagerModal();
+        });
+        document.querySelectorAll('#fmFilterPills .fm-pill').forEach(pill => {
+            pill.addEventListener('click', () => {
+                fmFilterMode = pill.dataset.fmFilter || 'all';
+                fmLimit = CF_CHUNK_SIZE;
+                renderFolderManagerModal();
+            });
+        });
+
+        // Bulk Assign modal events
+        document.getElementById('baCloseBtn')?.addEventListener('click', closeBulkAssignModal);
+        document.getElementById('baCancelBtn')?.addEventListener('click', closeBulkAssignModal);
+        document.getElementById('baApplyBtn')?.addEventListener('click', applyBulkAssignChanges);
+        document.getElementById('modalBulkAssign')?.addEventListener('click', e => {
+            if (e.target.id === 'modalBulkAssign') closeBulkAssignModal();
+        });
+        document.getElementById('baSearchInput')?.addEventListener('input', () => { baLimit = CF_CHUNK_SIZE; renderBulkAssignModal(); });
+        document.getElementById('baSearchClear')?.addEventListener('click', () => {
+            const el = document.getElementById('baSearchInput');
+            if (el) { el.value = ''; el.focus(); }
+            baLimit = CF_CHUNK_SIZE;
+            renderBulkAssignModal();
+        });
+        document.getElementById('baSortSelect')?.addEventListener('change', () => { baLimit = CF_CHUNK_SIZE; renderBulkAssignModal(); });
+        document.getElementById('baQuickCreateForm')?.addEventListener('submit', e => {
+            e.preventDefault();
+            const input = document.getElementById('baQuickFolderName');
+            const name = (input?.value || '').trim();
+            if (!name) { toast('نام پوشه جدید را بنویسید', 'warning'); return; }
+            const color = CF_COLORS[getCustomFolders().length % CF_COLORS.length];
+            const nf = { id: 'fld-' + uid(), name, color, createdAt: Date.now(), items: [] };
+            getCustomFolders().unshift(nf);
+            baPendingOps.set(nf.id, 'add');
+            if (input) input.value = '';
+            save();
+            renderBulkAssignModal();
+            toast(`پوشه «${name}» ساخته و برای افزودن تیک خورد`, 'success');
+        });
 
         document.getElementById('cfFolderModalClose')?.addEventListener('click', closeCustomFolderModal);
         document.getElementById('cfFolderCancelBtn')?.addEventListener('click', closeCustomFolderModal);
@@ -10813,11 +13104,9 @@
             const name = (input?.value || '').trim();
             if (!name) { toast('نام مجموعه را بنویسید', 'warning'); return; }
             const color = CF_COLORS[getCustomFolders().length % CF_COLORS.length];
-            const emoji = CF_EMOJIS[getCustomFolders().length % CF_EMOJIS.length];
             const newFolder = {
                 id: 'fld-' + uid(),
                 name,
-                emoji,
                 color,
                 createdAt: Date.now(),
                 items: []
@@ -10829,7 +13118,7 @@
             if (typeof cfSaveCtx.onChange === 'function') cfSaveCtx.onChange();
             const cfTab = document.getElementById('tab-folders');
             if (cfTab && !cfTab.classList.contains('hidden')) renderFoldersTab();
-            toast(`🔖 مجموعه «${name}» ساخته و ذخیره شد`, 'success');
+            toast(`مجموعه «${name}» ساخته و ذخیره شد`, 'success');
         });
     }
 

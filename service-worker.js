@@ -1,7 +1,7 @@
 // JD Deutsch service worker
 // استراتژی: صفحه، اسکریپت و استایل «اول شبکه» (تا آپدیت‌ها فوراً برسند، آفلاین از کش)؛ فونت و تصویر «اول کش».
 // هر بار فایل‌ها عوض شد، عدد نسخه رو بالا ببر.
-const CACHE_VERSION = 'jd-deutsch-v29gi';
+const CACHE_VERSION = 'jd-deutsch-v39';
 const PRECACHE = [
   './',
   './index.html',
@@ -67,6 +67,7 @@ self.addEventListener('fetch', event => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;            // درخواست‌های بیرونی (ویدیو، آدیو، JSON) دست‌نخورده
   if (req.headers.has('range')) return;                       // پخش صدا/ویدیو
+  if (url.pathname === '/download-zip' || url.pathname.endsWith('.zip')) return;
   if (req.destination === 'audio' || req.destination === 'video') return;
   if (req.mode === 'navigate' || ['document', 'script', 'style', 'manifest'].includes(req.destination)) {
     event.respondWith(networkFirst(req));

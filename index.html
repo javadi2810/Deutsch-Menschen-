@@ -23,7 +23,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./assets/icon-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="./assets/icon-180.png">
   <link rel="preload" href="./fonts/Vazirmatn-Variable.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="./style/style2.css?v=28">
+  <link rel="stylesheet" href="./style/style2.css?v=37">
 </head>
 
 <body>
@@ -183,6 +183,7 @@
             <button class="btn btn-primary" id="quickJsonBtn" style="flex:0 0 auto;">📥 JSON</button>
             <input type="file" id="quickJsonFile" accept=".json,application/json" style="display:none;">
           </div>
+          <div id="listFolderStrip" class="wf-strip-wrap"></div>
           <div id="articleQuickFilters" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;"></div>
           <div id="wordTableContainer"></div>
         </div>
@@ -221,6 +222,7 @@
               <option value="fire">🔥</option>
             </select>
           </div>
+          <div id="cardFolderStrip" class="wf-strip-wrap"></div>
           <div class="row tight" style="margin-bottom:10px;flex-wrap:wrap;">
             <button class="btn btn-sm" id="cardSortAlpha">🔤 الفبایی</button>
             <button class="btn btn-sm" id="cardSortRandom">🎲 تصادفی</button>
@@ -422,20 +424,37 @@
               <h3 style="display:inline-flex;align-items:center;gap:7px;"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-4.2L5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg> ذخیره‌شده‌ها و مجموعه‌های من</h3>
               <p class="cf-subtitle">لغات، مثال‌ها، جملات داستان، گرامر و افعال را با آیکون ذخیره در دسته‌های دلخواه خود نگه دارید.</p>
             </div>
-            <button class="btn btn-primary btn-sm" id="cfCreateFolderBtn">➕ مجموعه جدید</button>
+            <div class="cf-header-actions">
+              <button type="button" class="btn btn-sm" id="cfPracticeAllBtn">🃏 تمرین کارت</button>
+              <button class="btn btn-primary btn-sm" id="cfCreateFolderBtn">➕ مجموعه جدید</button>
+            </div>
           </div>
 
           <div id="cfHomeView">
-            <div class="row" style="margin-bottom:12px;flex-wrap:wrap;gap:8px;">
-              <input id="cfSearchInput" placeholder="🔍 جستجو در ذخیره‌شده‌ها..." style="flex:3;min-width:140px;">
-              <select id="cfTypeFilter" style="flex:1;min-width:130px;">
-                <option value="all">همه موارد</option>
-                <option value="word">📝 لغات</option>
-                <option value="sentence">💬 جملات و داستان‌ها</option>
-                <option value="example">📌 مثال‌ها</option>
+            <div class="row cf-toolbar-row" style="margin-bottom:10px;flex-wrap:wrap;gap:8px;">
+              <input id="cfSearchInput" placeholder="🔍 جستجو در بین پوشه‌ها و موارد..." style="flex:3;min-width:150px;">
+              <select id="cfSortSelect" style="flex:1;min-width:130px;">
+                <option value="pinned">📌 پین‌شده + جدید</option>
+                <option value="alpha">🔤 الفبایی</option>
+                <option value="total">📊 بیشترین مورد</option>
+                <option value="least">📉 کمترین مورد</option>
+                <option value="newest">🆕 جدیدترین</option>
+                <option value="oldest">🕒 قدیمی‌ترین</option>
               </select>
+              <select id="cfTypeFilter" style="flex:1;min-width:120px;">
+                <option value="all">همه موارد</option>
+                <option value="pinned">📌 فقط پین‌شده‌ها</option>
+                <option value="word">📝 دارای لغت</option>
+                <option value="sentence">💬 دارای جمله</option>
+                <option value="example">📌 دارای مثال</option>
+                <option value="empty">○ پوشه‌های خالی</option>
+              </select>
+              <button type="button" class="btn btn-sm" id="cfBulkToggleBtn" style="flex:0 0 auto;">☑️ انتخاب چندتایی</button>
             </div>
+            <div id="cfStatsBar" class="cf-stats-bar"></div>
+            <div id="cfBulkBar" class="cf-inline-bulk-bar hidden"></div>
             <div id="cfFoldersGrid" class="cf-folders-grid"></div>
+            <div id="cfLoadMoreWrap" class="cf-load-more-wrap hidden"></div>
           </div>
 
           <div id="cfDetailView" class="hidden"></div>
@@ -1551,6 +1570,10 @@
             <button type="button" class="cf-modal-close" id="cfSaveSheetClose">✕</button>
           </div>
           <div id="cfSavePreview" class="cf-save-preview"></div>
+          <div id="cfSaveEditFaRow" class="cf-save-edit-fa hidden">
+            <label for="cfSaveFaInput">معنی فارسی (قابل ویرایش)</label>
+            <input type="text" id="cfSaveFaInput" placeholder="معنی فارسی این لغت را وارد کنید...">
+          </div>
           <div id="cfSaveQuickActions" class="cf-save-quick-actions"></div>
           <div id="cfSaveMarksSection" class="cf-save-marks-section hidden">
             <div class="cf-section-label">نشانه‌گذاری سریع</div>
@@ -1561,7 +1584,11 @@
             </div>
           </div>
           <div class="cf-section-label">افزودن به مجموعه‌های ذخیره‌شده</div>
+          <div class="cf-modal-search-row">
+            <input type="text" id="cfSaveSearchInput" placeholder="🔍 جستجوی سریع پوشه..." autocomplete="off">
+          </div>
           <div id="cfSaveFoldersList" class="cf-picker-list"></div>
+          <div id="cfSaveLoadMore" class="cf-load-more-wrap hidden"></div>
           <form id="cfQuickCreateForm" class="cf-quick-create">
             <input type="text" id="cfQuickFolderName" placeholder="نام مجموعه جدید (مثلاً: اصطلاحات سفر)..." maxlength="60">
             <button type="submit" class="btn btn-primary btn-sm">➕ بساز و ذخیره کن</button>
@@ -1575,16 +1602,12 @@
       <div id="modalCustomFolder" class="modal-overlay">
         <div class="modal-box cf-folder-modal">
           <div class="cf-modal-head">
-            <h3 id="cfFolderModalTitle">🔖 مجموعه جدید</h3>
+            <h3 id="cfFolderModalTitle">مجموعه جدید</h3>
             <button type="button" class="cf-modal-close" id="cfFolderModalClose">✕</button>
           </div>
           <div class="cf-form-field">
             <label for="cfFolderNameInput">نام مجموعه</label>
             <input type="text" id="cfFolderNameInput" placeholder="مثلاً: جملات کاربردی رستوران" maxlength="60">
-          </div>
-          <div class="cf-form-field">
-            <label>آیکون</label>
-            <div id="cfEmojiPicker" class="cf-emoji-picker"></div>
           </div>
           <div class="cf-form-field">
             <label for="cfFolderColorInput">رنگ نشانگر</label>
@@ -1597,6 +1620,134 @@
             <button type="button" class="btn" id="cfFolderCancelBtn">انصراف</button>
             <button type="button" class="btn btn-primary" id="cfFolderSaveBtn">ذخیره مجموعه</button>
           </div>
+        </div>
+      </div>
+
+      <!-- ═══════════════════════════════════════════════════════
+       مودال مدیریت و فیلتر هوشمند پوشه‌ها (مناسب برای هزاران پوشه)
+       ═══════════════════════════════════════════════════════ -->
+      <div id="modalFolderManager" class="modal-overlay">
+        <div class="modal-box cf-manager-modal">
+          <div class="cf-modal-head">
+            <h3 id="fmTitle">🗂 مدیریت و انتخاب پوشه</h3>
+            <button type="button" class="cf-modal-close" id="fmCloseBtn">✕</button>
+          </div>
+          <div class="fm-controls">
+            <div class="fm-search-wrap">
+              <input type="text" id="fmSearchInput" placeholder="🔍 جستجو در بین همه پوشه‌ها..." autocomplete="off">
+              <button type="button" class="fm-search-clear hidden" id="fmSearchClear" aria-label="پاک کردن جستجو">✕</button>
+            </div>
+            <div class="fm-subcontrols">
+              <select id="fmSortSelect" aria-label="مرتب‌سازی پوشه‌ها">
+                <option value="pinned">📌 پین‌شده + جدید</option>
+                <option value="lesson">📚 بیشترین در این درس</option>
+                <option value="total">📊 بیشترین کل موارد</option>
+                <option value="alpha">🔤 الفبایی</option>
+                <option value="least">📉 کمترین موارد</option>
+                <option value="newest">🆕 جدیدترین</option>
+                <option value="oldest">🕒 قدیمی‌ترین</option>
+              </select>
+              <button type="button" class="btn btn-sm" id="fmBulkToggleBtn">☑️ انتخاب چندتایی</button>
+            </div>
+            <div class="fm-filter-pills" id="fmFilterPills">
+              <button type="button" class="fm-pill active" data-fm-filter="all">همه</button>
+              <button type="button" class="fm-pill" data-fm-filter="pinned">📌 پین‌شده</button>
+              <button type="button" class="fm-pill" data-fm-filter="has-lesson">دارای لغت در این درس</button>
+              <button type="button" class="fm-pill" data-fm-filter="empty">خالی</button>
+            </div>
+          </div>
+          <div class="fm-meta-row" id="fmMetaRow"></div>
+          <div class="fm-list" id="fmList"></div>
+          <div id="fmLoadMoreWrap" class="cf-load-more-wrap hidden"></div>
+          <div class="fm-footer" id="fmFooter"></div>
+        </div>
+      </div>
+
+      <!-- ═══════════════════════════════════════════════════════
+       مودال افزودن / حذف دسته‌جمعی لغات انتخاب‌شده در پوشه‌ها
+       ═══════════════════════════════════════════════════════ -->
+      <div id="modalBulkAssign" class="modal-overlay">
+        <div class="modal-box cf-manager-modal">
+          <div class="cf-modal-head">
+            <h3 id="baTitle">📁 افزودن به پوشه‌ها</h3>
+            <button type="button" class="cf-modal-close" id="baCloseBtn">✕</button>
+          </div>
+          <div id="baPreview" class="ba-preview"></div>
+          <div class="fm-controls">
+            <div class="fm-search-wrap">
+              <input type="text" id="baSearchInput" placeholder="🔍 جستجو در پوشه‌ها..." autocomplete="off">
+              <button type="button" class="fm-search-clear hidden" id="baSearchClear" aria-label="پاک کردن جستجو">✕</button>
+            </div>
+            <div class="fm-subcontrols">
+              <select id="baSortSelect" aria-label="مرتب‌سازی پوشه‌ها">
+                <option value="pinned">📌 پین‌شده + جدید</option>
+                <option value="alpha">🔤 الفبایی</option>
+                <option value="total">📊 بیشترین مورد</option>
+                <option value="newest">🆕 جدیدترین</option>
+              </select>
+              <span class="ba-hint" id="baHint">روی هر پوشه بزنید</span>
+            </div>
+          </div>
+          <div class="fm-list" id="baList"></div>
+          <div id="baLoadMoreWrap" class="cf-load-more-wrap hidden"></div>
+          <form id="baQuickCreateForm" class="cf-quick-create">
+            <input type="text" id="baQuickFolderName" placeholder="نام پوشه جدید و افزودن همه لغات انتخاب‌شده..." maxlength="60">
+            <button type="submit" class="btn btn-sm">➕ بساز و اضافه کن</button>
+          </form>
+          <div class="fm-footer ba-footer">
+            <button type="button" class="btn" id="baCancelBtn">انصراف</button>
+            <button type="button" class="btn btn-primary" id="baApplyBtn">اعمال تغییرات</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- نوار شناور عملیات دسته‌جمعی روی لغات انتخاب‌شده -->
+      <div id="wordBulkBar" class="wb-bar hidden" role="region" aria-label="عملیات روی لغات انتخاب‌شده"></div>
+
+      <!-- ═══════════════════════════════════════════════════════
+       مودال انتخاب نحوه حذف پوشه (فقط پوشه یا همراه با موارد)
+       ═══════════════════════════════════════════════════════ -->
+      <div id="modalFolderDeleteChoice" class="modal-overlay">
+        <div class="modal-box cf-del-choice-modal" role="alertdialog" aria-modal="true">
+          <div class="cf-modal-head">
+            <h3 id="fdcTitle">🗑 حذف پوشه</h3>
+            <button type="button" class="cf-modal-close" id="fdcCloseBtn">✕</button>
+          </div>
+          <p id="fdcMessage" class="fdc-message"></p>
+          <div id="fdcNote" class="fdc-note"></div>
+          <div class="fdc-actions">
+            <button type="button" class="fdc-btn keep" id="fdcKeepItemsBtn">
+              <span class="fdc-btn-title">📦 فقط حذف پوشه (نگه داشتن لغات و موارد)</span>
+              <span class="fdc-btn-sub">موارد داخل پوشه حفظ می‌شوند و به بخش «موارد بدون پوشه» منتقل می‌شوند</span>
+            </button>
+            <button type="button" class="fdc-btn wipe" id="fdcDeleteAllBtn">
+              <span class="fdc-btn-title">🗑 حذف پوشه همراه با همه موارد ذخیره‌شده</span>
+              <span class="fdc-btn-sub">فقط از ذخیره‌شده‌ها پاک می‌شوند؛ لغات اصلی لیست درس‌ها دست‌نخورده می‌مانند</span>
+            </button>
+            <button type="button" class="btn" id="fdcCancelBtn">انصراف</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ═══════════════════════════════════════════════════════
+       مودال تمرین کارت پشت و رو برای ذخیره‌شده‌ها و پوشه‌ها
+       ═══════════════════════════════════════════════════════ -->
+      <div id="modalFolderFlashcards" class="modal-overlay">
+        <div class="modal-box cf-fc-modal">
+          <div class="cf-modal-head">
+            <h3 id="cfcTitle">🃏 تمرین کارت پشت و رو</h3>
+            <button type="button" class="cf-modal-close" id="cfcCloseBtn">✕</button>
+          </div>
+          <div class="cfc-top-controls">
+            <button type="button" class="btn btn-sm" id="cfcDirBtn">🔄 آلمانی → فارسی</button>
+            <button type="button" class="btn btn-sm" id="cfcShuffleBtn">🎲 تصادفی</button>
+            <button type="button" class="btn btn-sm" id="cfcAutoPlayBtn">🔊 پخش خودکار: روشن</button>
+          </div>
+          <div class="cfc-progress-wrap">
+            <div class="cfc-progress-bar"><div class="cfc-progress-fill" id="cfcProgressFill"></div></div>
+            <span class="cfc-progress-text" id="cfcProgressText">1 / 1</span>
+          </div>
+          <div id="cfcBody" class="cfc-body"></div>
         </div>
       </div>
 
@@ -1729,7 +1880,7 @@
       </div>
 
       <noscript><p style="padding:24px;text-align:center">برای استفاده از این برنامه باید جاوااسکریپت فعال باشد.</p></noscript>
-  <script src="./js/app.js?v=28"></script>
+  <script src="./js/app.js?v=37"></script>
 </body>
 
 
