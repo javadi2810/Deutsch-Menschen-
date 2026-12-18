@@ -4,18 +4,25 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta name="theme-color" content="#0f172a">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src * data: blob:; media-src * data: blob:; font-src 'self' data:; connect-src *; frame-src https://www.youtube.com https://www.youtube-nocookie.com https://player.vimeo.com https://www.aparat.com https://drive.google.com; object-src 'none'; base-uri 'self'; form-action 'self'; manifest-src 'self'">
+  <meta name="theme-color" content="#6366f1">
+  <meta name="color-scheme" content="dark light">
+  <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="JD Deutsch">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>JD Deutsch</title>
-
   <meta name="description" content="اپلیکیشن جامع یادگیری لغات آلمانی">
-  <meta name="theme-color" content="#6366f1">
-  <link rel="manifest" href="./manifest.json?v=2">
-  <link rel="icon" type="image/png" sizes="192x192" href="./assets/icon-192.png?v=2">
-  <link rel="icon" type="image/png" sizes="512x512" href="./assets/icon-512.png">
-  <link rel="apple-touch-icon" href="./assets/icon-192.png?v=2">
-
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="JD Deutsch">
+  <meta property="og:description" content="اپلیکیشن جامع یادگیری لغات آلمانی">
+  <meta property="og:locale" content="fa_IR">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/svg+xml" href="./icons/favicon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="./assets/icon-32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="./assets/icon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="./assets/icon-180.png">
+  <link rel="preload" href="./fonts/Vazirmatn-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./style/style2.css">
 </head>
 
@@ -30,7 +37,7 @@
       <h1>📚 کتابخانه من</h1>
       <p>یک کتاب انتخاب کن یا کتاب جدید اضافه کن</p>
     </div>
-    <div class="library-container">
+    <div class="library-container" role="main">
       <div class="library-actions">
         <button class="btn btn-primary btn-lg" id="libraryAddBookBtn">➕ کتاب جدید</button>
         <button class="btn btn-lg" id="libraryImportBtn">📥 افزودن کتاب از JSON</button>
@@ -40,7 +47,7 @@
   </div>
 
   <!-- ============ MAIN APP ============ -->
-  <div id="mainApp" class="main-app hidden">
+  <div id="mainApp" class="main-app hidden" role="main">
 
     <header>
       <div class="header-top-bar">
@@ -1533,7 +1540,8 @@
       <!-- ═══════════════════════════════════════════════════════
        SCRIPT
        ═══════════════════════════════════════════════════════ -->
-      <script src="./js/app.js"></script>
+      <noscript><p style="padding:24px;text-align:center">برای استفاده از این برنامه باید جاوااسکریپت فعال باشد.</p></noscript>
+  <script src="./js/app.js"></script>
 </body>
 
 

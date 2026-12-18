@@ -845,12 +845,39 @@
     // ═══════════════════════════════════════════════════════════════════
     // LOAD / SAVE
     // ═══════════════════════════════════════════════════════════════════
+    let recoveredFromCorrupt = false;
+
+    // داده‌ی ذخیره‌شده ممکنه خراب یا ناقص باشه (null، آرایه‌ی اشتباه و...). اینجا تمیزش می‌کنیم تا اپ نترکه.
+    function sanitizeState(d) {
+        const isObj = x => x && typeof x === 'object' && !Array.isArray(x);
+        d.books = d.books.filter(isObj);
+        d.books.forEach(bk => {
+            if (!bk.id) bk.id = uid();
+            if (typeof bk.name !== 'string') bk.name = String(bk.name || 'کتاب');
+            bk.lessons = Array.isArray(bk.lessons) ? bk.lessons.filter(isObj) : [];
+            bk.lessons.forEach(l => {
+                if (!l.id) l.id = uid();
+                if (typeof l.title !== 'string') l.title = String(l.title || 'درس');
+                ['words', 'stories', 'letters', 'grammar', 'dialogues', 'chats', 'videos', 'audioCollections']
+                    .forEach(k => { l[k] = Array.isArray(l[k]) ? l[k].filter(isObj) : []; });
+                ['verbs', 'exercises'].forEach(k => { l[k] = Array.isArray(l[k]) ? l[k].filter(x => x != null) : []; });
+            });
+        });
+        return d;
+    }
+
     function load() {
         const currentRaw = localStorage.getItem(STORAGE_KEY);
         if (currentRaw !== null) {
             try {
                 const d = JSON.parse(currentRaw);
                 if (d && typeof d === 'object' && Array.isArray(d.books)) {
+                    const booksBefore = d.books.length;
+                    sanitizeState(d);
+                    if (d.books.length !== booksBefore) {
+                        try { localStorage.setItem(STORAGE_KEY + '-corrupt-backup', currentRaw); } catch (e) { }
+                        recoveredFromCorrupt = true;
+                    }
                     if (!d.lastLessonByBook) d.lastLessonByBook = {};
                     if (!Array.isArray(d.quizHistory)) d.quizHistory = [];
                     if (!Array.isArray(d.articleHistory)) d.articleHistory = [];
@@ -859,6 +886,9 @@
                     return d;
                 }
             } catch (e) { }
+            // داده‌ی فعلی قابل خواندن نبود: یک نسخه‌ی پشتیبان از متن خام نگه می‌داریم تا چیزی برای همیشه از بین نره.
+            try { localStorage.setItem(STORAGE_KEY + '-corrupt-backup', currentRaw); } catch (e) { }
+            recoveredFromCorrupt = true;
         }
         for (const key of LEGACY_KEYS) {
             const raw = localStorage.getItem(key);
@@ -893,7 +923,12 @@
             state.lastLessonByBook[state.activeBookId] = state.activeLessonId;
         }
         try {
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+            const serialized = JSON.stringify(state);
+            localStorage.setItem(STORAGE_KEY, serialized);
+            if (serialized.length > 3.8e6 && !save._warned) {
+                save._warned = true;
+                toast('⚠️ حافظه‌ی مرورگر داره پر میشه. از «پشتیبان کل برنامه» (تب JSON) یک نسخه بگیر.', 'warning');
+            }
         } catch (e) {
             console.error(e);
             if (e.name === 'QuotaExceededError') {
@@ -1329,12 +1364,12 @@
             });
         });
         grid.querySelectorAll('[data-lib-del]').forEach(btn => {
-            btn.addEventListener('click', e => {
+            btn.addEventListener('click', async e => {
                 e.stopPropagation();
                 const book = state.books.find(b => b.id === btn.dataset.libDel);
                 if (!book) return;
                 const totalWords = (book.lessons || []).reduce((s, l) => s + ((l.words || []).length), 0);
-                if (!confirm(`⚠️ حذف «${book.name}»؟\n\n${(book.lessons || []).length} درس و ${totalWords} کلمه حذف می‌شوند.`)) return;
+                if (!(await appConfirm(`⚠️ حذف «${book.name}»؟\n\n${(book.lessons || []).length} درس و ${totalWords} کلمه حذف می‌شوند.`))) return;
                 state.books = state.books.filter(b => b.id !== btn.dataset.libDel);
                 if (state.activeBookId === btn.dataset.libDel) {
                     state.activeBookId = state.books[0]?.id || null;
@@ -2124,8 +2159,8 @@
         else enterTheaterMode();
     }
 
-    function resetPracticeSettings() {
-        if (!confirm('تنظیمات تمرین به حالت اولیه برگرده؟')) return;
+    async function resetPracticeSettings() {
+        if (!(await appConfirm('تنظیمات تمرین به حالت اولیه برگرده؟'))) return;
         autoPlayWord = true;
         try { localStorage.setItem(AUTOPLAY_KEY, 'true'); } catch (e) { }
         updateAutoPlayUI();
@@ -3716,8 +3751,8 @@
             document.body.classList.remove('locked');
             openWordEdit(word.id);
         });
-        document.getElementById('wvDelete').addEventListener('click', () => {
-            if (!confirm(`حذف «${word.de}»؟`)) return;
+        document.getElementById('wvDelete').addEventListener('click', async () => {
+            if (!(await appConfirm(`حذف «${word.de}»؟`))) return;
             const l = getLesson();
             l.words = l.words.filter(x => x.id !== word.id);
             save();
@@ -3973,11 +4008,11 @@
             btn.addEventListener('click', () => openContent(btn.dataset.contentId, btn.dataset.contentKind));
         });
         grid.querySelectorAll('[data-del-story]').forEach(btn => {
-            btn.addEventListener('click', e => {
+            btn.addEventListener('click', async e => {
                 e.stopPropagation();
                 const kind = btn.dataset.delKind;
                 const id = btn.dataset.delStory;
-                if (!confirm('حذف این محتوا؟')) return;
+                if (!(await appConfirm('حذف این محتوا؟'))) return;
                 const l = getLesson();
                 if (kind === 'story') l.stories = (l.stories || []).filter(x => x.id !== id);
                 else if (kind === 'letter') l.letters = (l.letters || []).filter(x => x.id !== id);
@@ -5533,8 +5568,8 @@
             openStickyPlayer(queue, 0, 'playlist');
         });
         document.getElementById('playlistEditBtn').addEventListener('click', () => openPlaylistModal(playlistId));
-        document.getElementById('playlistDeleteBtn').addEventListener('click', () => {
-            if (!confirm('حذف پلی‌لیست؟')) return;
+        document.getElementById('playlistDeleteBtn').addEventListener('click', async () => {
+            if (!(await appConfirm('حذف پلی‌لیست؟'))) return;
             state.playlists = state.playlists.filter(x => x.id !== playlistId);
             save(); renderPlaylistsHome();
             toast('حذف شد', 'success');
@@ -6706,8 +6741,8 @@
             btn.addEventListener('click', () => openMediaEpisodeModal(btn.dataset.adminAddEpisode, btn.dataset.collectionId, null));
         });
         document.querySelectorAll('[data-admin-del-collection]').forEach(btn => {
-            btn.addEventListener('click', () => {
-                if (!confirm('حذف این مجموعه؟')) return;
+            btn.addEventListener('click', async () => {
+                if (!(await appConfirm('حذف این مجموعه؟'))) return;
                 const type = btn.dataset.adminDelCollection;
                 const id = btn.dataset.collectionId;
                 const l = getLesson();
@@ -6721,8 +6756,8 @@
             btn.addEventListener('click', () => openMediaEpisodeModal(btn.dataset.adminEditEpisode, btn.dataset.collectionId, btn.dataset.episodeId));
         });
         document.querySelectorAll('[data-admin-del-episode]').forEach(btn => {
-            btn.addEventListener('click', () => {
-                if (!confirm('حذف این قسمت؟')) return;
+            btn.addEventListener('click', async () => {
+                if (!(await appConfirm('حذف این قسمت؟'))) return;
                 const type = btn.dataset.adminDelEpisode;
                 const cid = btn.dataset.collectionId;
                 const eid = btn.dataset.episodeId;
@@ -6745,8 +6780,8 @@
             btn.addEventListener('click', () => openPlaylistModal(btn.dataset.adminEditPlaylist));
         });
         document.querySelectorAll('[data-admin-del-playlist]').forEach(btn => {
-            btn.addEventListener('click', () => {
-                if (!confirm('حذف این پلی‌لیست؟')) return;
+            btn.addEventListener('click', async () => {
+                if (!(await appConfirm('حذف این پلی‌لیست؟'))) return;
                 state.playlists = state.playlists.filter(p => p.id !== btn.dataset.adminDelPlaylist);
                 save(); renderAdminPanel();
                 toast('حذف شد', 'success');
@@ -7090,8 +7125,8 @@
         reader.readAsText(file);
     }
 
-    function replaceFullBook(file) {
-        if (!confirm('⚠️ همه کتاب‌ها پاک می‌شن. مطمئنی؟')) return;
+    async function replaceFullBook(file) {
+        if (!(await appConfirm('⚠️ همه کتاب‌ها پاک می‌شن. مطمئنی؟'))) return;
         const status = document.getElementById('fullBookStatus');
         if (status) status.innerHTML = `<div style="color:var(--info);">⏳...</div>`;
         const reader = new FileReader();
@@ -7225,7 +7260,7 @@
     function validateJson() {
         const raw = document.getElementById('jsonInput').value.trim();
         const preview = document.getElementById('jsonPreview');
-        if (!raw) { preview.innerHTML = ''; return; }
+        if (!raw) { preview.innerHTML = ''; toast('کادر JSON خالیه؛ اول متن JSON رو بچسبون.', 'warning'); return; }
         let data;
         try { data = JSON.parse(raw); }
         catch (e) { preview.innerHTML = `<div style="color:var(--danger);">❌ ${esc(e.message)}</div>`; return; }
@@ -7856,19 +7891,19 @@
         // lesson buttons
         document.getElementById('addLessonBtn')?.addEventListener('click', openLessonModal);
         document.getElementById('editLessonBtn')?.addEventListener('click', openEditLessonModal);
-        document.getElementById('delLessonBtn')?.addEventListener('click', () => {
+        document.getElementById('delLessonBtn')?.addEventListener('click', async () => {
             const l = getLesson(), b = getBook();
             if (!l || !b) return;
             if (l.isSample) { toast('🔒 درس نمونه', 'error'); return; }
             if (b.lessons.length <= 1) {
-                if (!confirm('تنها درس این کتابه. حذف بشه و یه درس خالی ساخته بشه؟')) return;
+                if (!(await appConfirm('تنها درس این کتابه. حذف بشه و یه درس خالی ساخته بشه؟'))) return;
                 const empty = { id: uid(), title: 'Lektion 1', words: [], stories: [], grammar: [], letters: [], dialogues: [], chats: [], verbs: [], videos: [], audioCollections: [], isSample: false };
                 b.lessons = [empty];
                 state.activeLessonId = empty.id;
                 save(); renderAll(); populateLessonTargets();
                 return;
             }
-            if (!confirm(`⚠️ حذف «${l.title}»؟`)) return;
+            if (!(await appConfirm(`⚠️ حذف «${l.title}»؟`))) return;
             const idx = b.lessons.findIndex(x => x.id === l.id);
             b.lessons = b.lessons.filter(x => x.id !== l.id);
             state.activeLessonId = b.lessons[Math.min(idx, b.lessons.length - 1)].id;
@@ -7975,6 +8010,14 @@
             const de = document.getElementById('wDe').value.trim();
             const fa = document.getElementById('wFa').value.trim();
             if (!de || !fa) { toast('کلمه و ترجمه لازمه', 'error'); return; }
+            const dupWord = target.words.find(w => germanEquals(w.de, de));
+            const saveBtnEl = document.getElementById('saveWordBtn');
+            if (dupWord && saveBtnEl._dupConfirmed !== de) {
+                saveBtnEl._dupConfirmed = de;
+                toast(`«${de}» قبلاً توی این درس هست. اگه می‌خوای دوباره اضافه بشه، یک بار دیگه «ذخیره» رو بزن.`, 'warning');
+                return;
+            }
+            saveBtnEl._dupConfirmed = null;
             target.words.push({
                 id: uid(), de, art: document.getElementById('wArt').value,
                 plural: document.getElementById('wPlural').value.trim() || '–',
@@ -8030,8 +8073,8 @@
             exportData(state, `german-vocab-backup-${new Date().toISOString().slice(0, 10)}.json`);
             toast('دانلود شد', 'success');
         });
-        document.getElementById('resetBtn')?.addEventListener('click', () => {
-            if (!confirm('همه داده‌ها ریست بشن؟')) return;
+        document.getElementById('resetBtn')?.addEventListener('click', async () => {
+            if (!(await appConfirm('همه داده‌ها ریست بشن؟'))) return;
             try { localStorage.removeItem(STORAGE_KEY); } catch (e) { }
             LEGACY_KEYS.forEach(k => { try { localStorage.removeItem(k); } catch (e) { } });
             state = defaultData();
@@ -8187,7 +8230,14 @@
             const status = document.getElementById('libImportUrlStatus');
             if (!url) { status.innerHTML = `<div style="color:var(--danger);">آدرس لازمه</div>`; return; }
             status.innerHTML = `<div style="color:var(--info);">⏳...</div>`;
-            fetch(url).then(r => r.text()).then(text => {
+            if (!/^https?:\/\//i.test(url)) { status.innerHTML = `<div style="color:var(--danger);">❌ آدرس باید با http:// یا https:// شروع بشه</div>`; return; }
+            const ctl = new AbortController();
+            const timer = setTimeout(() => ctl.abort(), 15000);
+            fetch(url, { signal: ctl.signal }).then(r => {
+                clearTimeout(timer);
+                if (!r.ok) throw new Error('پاسخ سرور: ' + r.status);
+                return r.text();
+            }).then(text => {
                 try {
                     const data = JSON.parse(text);
                     processLibraryImportData(data, url.split('/').pop() || 'book.json');
@@ -8195,7 +8245,9 @@
                     status.innerHTML = `<div style="color:var(--danger);">❌ ${esc(err.message)}</div>`;
                 }
             }).catch(err => {
-                status.innerHTML = `<div style="color:var(--danger);">❌ ${esc(err.message)}</div>`;
+                clearTimeout(timer);
+                const msg = err.name === 'AbortError' ? 'زمان اتصال تموم شد' : (err instanceof TypeError ? 'دریافت نشد (آدرس اشتباه است یا سرور اجازه‌ی دسترسی نمی‌ده). بهتره فایل رو دانلود کنی و از «انتخاب فایل» استفاده کنی.' : err.message);
+                status.innerHTML = `<div style="color:var(--danger);">❌ ${esc(msg)}</div>`;
             });
         });
         document.getElementById('libImportUrlCancelBtn')?.addEventListener('click', () => document.getElementById('libImportUrlBox').classList.add('hidden'));
@@ -8493,6 +8545,7 @@
     // INIT
     // ═══════════════════════════════════════════════════════════════════
     function init() {
+        hoistModals();
         applyTheme(currentTheme);
         state = load();
         // این سه مسیر اصلی نباید به‌خاطر تنظیمات قدیمی منوی شناور پنهان بمانند.
@@ -8604,6 +8657,146 @@
         } else {
             showBookLibrary();
         }
+        if (recoveredFromCorrupt) {
+            setTimeout(() => toast('⚠️ داده‌های ذخیره‌شده خراب بود؛ یک نسخه‌ی پشتیبان از اون نگه داشته شد.', 'warning'), 600);
+        }
+    }
+
+
+    // ═══════════════════════════════════════════════════════════════════
+    // UX / ACCESSIBILITY HELPERS
+    // ═══════════════════════════════════════════════════════════════════
+    // پاپ‌آپ‌ها باید مستقیم داخل body باشن؛ اگه داخل #mainApp بمونن، وقتی کتابخانه باز است (mainApp مخفی) دیده نمی‌شن.
+    function hoistModals() {
+        document.querySelectorAll('.modal-overlay').forEach(m => {
+            if (m.parentElement !== document.body) document.body.appendChild(m);
+            const box = m.querySelector('.modal-box');
+            if (box && !box.hasAttribute('role')) {
+                box.setAttribute('role', 'dialog');
+                box.setAttribute('aria-modal', 'true');
+                const h = box.querySelector('h3,h2');
+                if (h) {
+                    if (!h.id) h.id = (m.id || 'modal') + '-title';
+                    box.setAttribute('aria-labelledby', h.id);
+                }
+            }
+        });
+    }
+
+    // جایگزین confirm() مرورگر: Promise<boolean>
+    function appConfirm(message, okText) {
+        return new Promise(resolve => {
+            const opener = document.activeElement;
+            const ov = document.createElement('div');
+            ov.className = 'modal-overlay active app-confirm';
+            ov.innerHTML = `<div class="modal-box" role="alertdialog" aria-modal="true" aria-label="تأیید">
+                <p class="app-confirm-msg"></p>
+                <div class="modal-actions" style="display:flex;gap:8px;margin-top:14px;">
+                    <button type="button" class="btn" data-c="no" style="flex:1">انصراف</button>
+                    <button type="button" class="btn btn-danger" data-c="yes" style="flex:1"></button>
+                </div></div>`;
+            ov.querySelector('.app-confirm-msg').textContent = message;
+            ov.querySelector('[data-c="yes"]').textContent = okText || 'تأیید';
+            const done = v => {
+                document.removeEventListener('keydown', onKey, true);
+                ov.remove();
+                if (!document.querySelector('.modal-overlay.active')) document.body.classList.remove('locked');
+                if (opener && opener.focus && document.contains(opener)) { try { opener.focus(); } catch (e) { } }
+                resolve(v);
+            };
+            const onKey = e => {
+                if (e.key === 'Escape') { e.stopPropagation(); done(false); }
+                else if (e.key === 'Tab') {
+                    const f = [...ov.querySelectorAll('button')];
+                    const i = f.indexOf(document.activeElement);
+                    e.preventDefault();
+                    f[(i + (e.shiftKey ? f.length - 1 : 1)) % f.length].focus();
+                }
+            };
+            ov.addEventListener('click', e => {
+                if (e.target === ov) done(false);
+                const b = e.target.closest('[data-c]');
+                if (b) done(b.dataset.c === 'yes');
+            });
+            document.addEventListener('keydown', onKey, true);
+            document.body.appendChild(ov);
+            document.body.classList.add('locked');
+            ov.querySelector('[data-c="no"]').focus();
+        });
+    }
+
+    let lastGlobalErrorToast = 0;
+    function reportUnexpectedError(err) {
+        console.error(err);
+        const now = Date.now();
+        if (now - lastGlobalErrorToast > 5000) {
+            lastGlobalErrorToast = now;
+            try { toast('⚠️ یک خطای غیرمنتظره رخ داد. اگه تکرار شد صفحه رو دوباره باز کن.', 'error'); } catch (e) { }
+        }
+    }
+    window.addEventListener('error', e => reportUnexpectedError(e.error || e.message));
+    window.addEventListener('unhandledrejection', e => reportUnexpectedError(e.reason));
+
+    // فوکوس داخل پاپ‌آپ بمونه + بعد از بسته شدن به دکمه‌ی بازکننده برگرده
+    document.addEventListener('keydown', e => {
+        if (e.key !== 'Tab') return;
+        const open = [...document.querySelectorAll('.modal-overlay.active')].pop();
+        if (!open || open.classList.contains('app-confirm')) return;
+        const f = [...open.querySelectorAll('button,[href],input,select,textarea,[tabindex]:not([tabindex="-1"])')]
+            .filter(el => !el.disabled && el.offsetParent !== null);
+        if (!f.length) return;
+        const first = f[0], last = f[f.length - 1];
+        if (!open.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+        else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    });
+    function watchModalFocus() {
+        const openers = new WeakMap();
+        const mo = new MutationObserver(list => list.forEach(r => {
+            const m = r.target;
+            if (!m.classList || !m.classList.contains('modal-overlay') || m.classList.contains('app-confirm')) return;
+            const was = (r.oldValue || '').split(/\s+/).includes('active');
+            const now = m.classList.contains('active');
+            if (now && !was) {
+                openers.set(m, document.activeElement);
+                const box = m.querySelector('.modal-box');
+                if (box) { box.setAttribute('tabindex', '-1'); setTimeout(() => { if (m.classList.contains('active') && !m.contains(document.activeElement)) { try { box.focus({ preventScroll: true }); } catch (e) { } } }, 30); }
+            }
+            if (!now && was) {
+                const o = openers.get(m);
+                if (o && o.focus && document.contains(o)) { try { o.focus({ preventScroll: true }); } catch (e) { } }
+            }
+        }));
+        document.querySelectorAll('.modal-overlay').forEach(m => mo.observe(m, { attributes: true, attributeFilter: ['class'], attributeOldValue: true }));
+    }
+
+    // نقش‌های ARIA برای تب‌ها + نام برای دکمه‌های آیکونی
+    function setupA11y() {
+        const tabs = [...document.querySelectorAll('[data-tab]')];
+        if (tabs.length) {
+            const list = tabs[0].parentElement;
+            if (list) { list.setAttribute('role', 'tablist'); }
+            const sync = () => tabs.forEach(t => {
+                t.setAttribute('role', 'tab');
+                t.setAttribute('aria-selected', t.classList.contains('active') ? 'true' : 'false');
+                const pane = document.getElementById('tab-' + t.dataset.tab);
+                if (pane) { pane.setAttribute('role', 'tabpanel'); }
+            });
+            sync();
+            const mo = new MutationObserver(sync);
+            tabs.forEach(t => mo.observe(t, { attributes: true, attributeFilter: ['class'] }));
+        }
+        let raf = 0;
+        const label = () => {
+            raf = 0;
+            document.querySelectorAll('button:not([aria-label]),[role="button"]:not([aria-label])').forEach(b => {
+                const t = b.getAttribute('title');
+                if (t) b.setAttribute('aria-label', t);
+            });
+        };
+        label();
+        new MutationObserver(() => { if (!raf) raf = requestAnimationFrame(label); })
+            .observe(document.body, { childList: true, subtree: true });
     }
 
     // ═══════════════════════════════════════════════════════════════════
@@ -8612,12 +8805,13 @@
     if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => {
             navigator.serviceWorker.register('./service-worker.js')
-                .then(reg => console.log('✅ SW registered:', reg.scope))
-                .catch(err => console.warn('❌ SW failed:', err));
+                .catch(err => console.warn('Service worker registration failed:', err));
         });
     }
 
     init();
+    watchModalFocus();
+    setupA11y();
 
     // file 6----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 

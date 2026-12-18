@@ -1,3 +1,11 @@
+@font-face {
+  font-family: 'Vazirmatn';
+  src: url('../fonts/Vazirmatn-Variable.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 /* ============================================================
    🎨 GERMAN VOCAB PRO — STYLESHEET (v5)
    ============================================================ */
@@ -154,7 +162,7 @@ body {
   font-size: 15px;
   line-height: 1.65;
   padding-bottom: env(safe-area-inset-bottom, 20px);
-  min-height: 100vh;
+  min-height: 100vh; min-height: 100dvh;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   transition: background-color 0.3s ease, color 0.3s ease;
@@ -216,7 +224,7 @@ img { max-width: 100%; height: auto; }
    BOOK LIBRARY
    ============================================================ */
 .book-library-screen {
-  min-height: 100vh;
+  min-height: 100vh; min-height: 100dvh;
   padding: 20px 16px;
   position: relative;
   overflow: hidden;
@@ -1707,7 +1715,7 @@ body.practice-theater .practice-panel {
   left: 50%;
   transform: translate(-50%, -50%);
   width: min(680px, calc(100vw - 24px));
-  max-height: calc(100vh - 24px);
+  max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px);
   overflow-y: auto;
   z-index: 4000;
   background: var(--modal-bg);
@@ -1819,7 +1827,7 @@ body.practice-theater .practice-theater-close { display: flex; }
   top: 0;
   right: 0;
   width: min(320px, 85vw);
-  height: 100vh;
+  height: 100vh; height: 100dvh;
   background: var(--modal-bg);
   border-left: 1.5px solid rgba(124, 131, 247, 0.42);
   z-index: 4000;
@@ -2651,7 +2659,7 @@ body.practice-theater .practice-theater-close { display: flex; }
   position: relative;
   display: flex;
   flex-direction: column;
-  max-height: calc(100vh - 24px);
+  max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px);
   overflow: hidden;
   box-shadow: 0 25px 70px rgba(0, 0, 0, 0.55);
 }
@@ -5296,7 +5304,7 @@ body.practice-theater .practice-theater-close { display: flex; }
   .quiz-history-item { grid-template-columns: 1fr auto auto; gap: 6px; padding: 8px 10px; }
   .quiz-history-item .qh-date { grid-column: 1 / -1; text-align: left; font-size: 9px; }
   .quiz-question-fullscreen { padding: 8px; }
-  .quiz-question-fullscreen .panel { margin: 8px auto; max-width: 100%; min-height: calc(100vh - 16px); display: flex; flex-direction: column; justify-content: flex-start; padding-top: 20px; }
+  .quiz-question-fullscreen .panel { margin: 8px auto; max-width: 100%; min-height: calc(100vh - 16px); min-height: calc(100dvh - 16px); display: flex; flex-direction: column; justify-content: flex-start; padding-top: 20px; }
 
   /* MEDIA SUB TABS */
   .media-sub-tabs { gap: 4px; margin-bottom: 10px; padding: 4px; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
@@ -5569,12 +5577,12 @@ body.practice-theater .practice-theater-close { display: flex; }
 @media (max-width: 900px) and (orientation: landscape) {
   .flashcard-stage { height: 180px; width: min(100%, 300px); }
   .fc-word { font-size: 22px; }
-  .story-reader-content { max-height: calc(100vh - 12px); }
+  .story-reader-content { max-height: calc(100vh - 12px); max-height: calc(100dvh - 12px); }
   .review-banner { margin-top: 6px; padding: 8px 12px; }
   .review-banner-text { font-size: 12px; }
   body.practice-theater .practice-panel {
     width: min(640px, calc(100vw - 40px));
-    max-height: calc(100vh - 16px);
+    max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px);
     padding: 50px 14px 14px;
   }
   body.practice-theater .flashcard-stage { height: 180px; margin: 8px auto; }
@@ -5980,7 +5988,7 @@ CSS-5  (responsive کامل: tablet + mobile + tiny + landscape + laptop + deskt
     left: 50%;
     top: 50%;
     transform: translate(-50%, -50%);
-    max-height: calc(100vh - 16px);
+    max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px);
     touch-action: pan-y;
     max-width: 235px;
   }
@@ -6056,3 +6064,50 @@ CSS-5  (responsive کامل: tablet + mobile + tiny + landscape + laptop + deskt
   .srs-dashboard-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .srs-metric strong { font-size: 18px; }
 }
+
+/* ═══════════════════════════════════════════════════════════
+   AUDIT FIXES — دسترس‌پذیری، لمسی بودن، کنتراست
+   ═══════════════════════════════════════════════════════════ */
+
+/* فوکوس کیبورد */
+:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+button:focus:not(:focus-visible), [role="button"]:focus:not(:focus-visible) { outline: none; }
+
+/* کاهش حرکت برای کسانی که در سیستم‌شون فعال کرده‌اند */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
+
+/* هدف‌های لمسی حداقل ۴۴ پیکسل روی صفحه‌ی لمسی */
+@media (pointer: coarse) {
+  button:not(.fab-item):not(#fabBtn):not([class*="fab-"]), select, [role="button"] { min-height: 44px; }
+  .theme-toggle-btn { min-width: 44px; }
+}
+
+/* دکمه‌ی شناور روی آخرین ردیف‌ها نیفته */
+.main-app, .library-container { padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+
+/* متن بلند داخل منوهای انتخاب با «…» کوتاه بشه */
+select { text-overflow: ellipsis; }
+
+/* پاپ‌آپ تأیید (جایگزین confirm مرورگر) */
+.app-confirm { z-index: 4000; }
+.app-confirm-msg { white-space: pre-line; line-height: 1.9; font-weight: 700; margin: 4px 0; }
+
+/* کنتراست گزینه‌های آزمون در تم روشن */
+[data-theme="light"] .quiz-opt.correct,
+[data-theme="light"] .quiz-opt.correct.article-opt-der,
+[data-theme="light"] .quiz-opt.correct.article-opt-die,
+[data-theme="light"] .quiz-opt.correct.article-opt-das { background: rgba(16, 185, 129, 0.16); border-color: #059669; color: #065f46; }
+[data-theme="light"] .quiz-opt.wrong,
+[data-theme="light"] .quiz-opt.wrong.article-opt-der,
+[data-theme="light"] .quiz-opt.wrong.article-opt-die,
+[data-theme="light"] .quiz-opt.wrong.article-opt-das { background: rgba(239, 68, 68, 0.12); border-color: #dc2626; color: #991b1b; }
+[data-theme="light"] .quiz-opt.article-opt-der { border-color: #2563eb; color: #1d4ed8; }
+[data-theme="light"] .quiz-opt.article-opt-die { border-color: #db2777; color: #be185d; }
+[data-theme="light"] .quiz-opt.article-opt-das { border-color: #059669; color: #047857; }
+[data-theme="light"] .quiz-feedback.correct { color: #047857; }
+[data-theme="light"] .quiz-feedback.wrong { color: #b91c1c; }
+
+/* آزمون تمام‌صفحه: دکمه‌ها با لبه‌ی امن گوشی (ایفون) برخورد نکنن */
+.quiz-question-fullscreen { padding-bottom: env(safe-area-inset-bottom, 0px); box-sizing: border-box; }
