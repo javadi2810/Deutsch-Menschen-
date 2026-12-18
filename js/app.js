@@ -13,6 +13,7 @@
     const FAB_POS_KEY = 'german-vocab-fab-pos';
     const FAB_ORDER_KEY = 'german-vocab-fab-order';
     const FAB_HIDDEN_KEY = 'german-vocab-fab-hidden';
+    const FAB_ENABLED_KEY = 'german-vocab-fab-enabled';
     const FAV_LEVEL_KEY = 'german-vocab-fav-level';
     const FAV_TYPE_KEY = 'german-vocab-fav-type';
     const SRS_INTERVALS = { 1: 1, 2: 3, 3: 7, 4: 14, 5: 30 };
@@ -27,8 +28,26 @@
         lastLessonByBook: {},
         quizHistory: [],
         articleHistory: [],
-        playlists: []
+        playlists: [],
+        customFolders: []
     };
+
+    function bookmarkIconSvg(filled, size) {
+        const s = size || 15;
+        return filled
+            ? `<svg class="bm-svg bm-filled" viewBox="0 0 24 24" width="${s}" height="${s}" fill="currentColor" aria-hidden="true"><path d="M6 2a2 2 0 0 0-2 2v18l8-4.5L20 22V4a2 2 0 0 0-2-2H6z"/></svg>`
+            : `<svg class="bm-svg" viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-4.2L5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>`;
+    }
+
+    function getShortMeaning(fa) {
+        const raw = String(fa || '').trim();
+        if (!raw) return '–';
+        // Remove parenthetical notes so table rows stay clean and scannable
+        const noParens = raw.replace(/\([^)]*\)/g, '').replace(/（[^）]*）/g, '').trim() || raw;
+        // Take only the first concise meaning before common separators
+        const first = noParens.split(/[،,؛;\/|\n–—]/)[0].trim() || noParens;
+        return first.length > 26 ? (first.slice(0, 25).trim() + '…') : first;
+    }
 
     let practice = { active: false, queue: [], index: 0, ratings: {}, _isTransitioning: false };
     let quizState = { mode: null, questions: [], index: 0, correct: 0, wrong: 0, wrongWords: [], answered: false, startedAt: 0 };
@@ -135,8 +154,14 @@
         if (Array.isArray(savedHidden)) fabHiddenItems = savedHidden;
     } catch (e) { }
 
+    let fabEnabled = true;
+    try {
+        const savedFabEnabled = localStorage.getItem(FAB_ENABLED_KEY);
+        if (savedFabEnabled === 'false') fabEnabled = false;
+    } catch (e) { }
+
     // ═══════════════════════════════════════════════════════════════════
-    // THEME
+    // THEME & SETTINGS
     // ═══════════════════════════════════════════════════════════════════
     function applyTheme(theme) {
         currentTheme = theme;
@@ -144,14 +169,9 @@
         document.body.setAttribute('data-theme', theme);
         const meta = document.querySelector('meta[name="theme-color"]');
         if (meta) meta.setAttribute('content', theme === 'light' ? '#f5f7fb' : '#0f172a');
-        const icon = theme === 'light' ? '☀️' : '🌙';
-        const libBtn = document.getElementById('themeToggleLibrary');
-        const mainBtn = document.getElementById('themeToggleMain');
-        if (libBtn) libBtn.textContent = icon;
-        if (mainBtn) {
-            const ic = mainBtn.querySelector('.hbtn-icon');
-            if (ic) ic.textContent = icon; else mainBtn.textContent = icon;
-        }
+        document.querySelectorAll('[data-set-theme]').forEach(btn => {
+            btn.classList.toggle('active', btn.dataset.setTheme === theme);
+        });
         try { localStorage.setItem(THEME_KEY, theme); } catch (e) { }
     }
 
@@ -159,6 +179,39 @@
         const next = currentTheme === 'dark' ? 'light' : 'dark';
         applyTheme(next);
         toast(next === 'light' ? '☀️ تم روشن فعال شد' : '🌙 تم تاریک فعال شد', 'success');
+    }
+
+    function applyFabEnabled(enabled) {
+        fabEnabled = !!enabled;
+        document.body.classList.toggle('fab-disabled', !fabEnabled);
+        if (!fabEnabled && typeof closeFABPanel === 'function') {
+            closeFABPanel();
+        }
+        const toggleEl = document.getElementById('settingsFabToggle');
+        if (toggleEl) toggleEl.checked = fabEnabled;
+        const statusEl = document.getElementById('settingsFabStatus');
+        if (statusEl) {
+            statusEl.textContent = fabEnabled
+                ? 'دکمه دسترسی سریع روی صفحه نمایش داده می‌شود'
+                : 'دکمه دسترسی سریع غیرفعال و پنهان است';
+        }
+        try { localStorage.setItem(FAB_ENABLED_KEY, fabEnabled ? 'true' : 'false'); } catch (e) { }
+    }
+
+    function openSettingsModal() {
+        const modal = document.getElementById('modalSettings');
+        if (!modal) return;
+        applyTheme(currentTheme);
+        applyFabEnabled(fabEnabled);
+        modal.classList.add('active');
+        syncBodyScrollLock();
+    }
+
+    function closeSettingsModal() {
+        const modal = document.getElementById('modalSettings');
+        if (!modal) return;
+        modal.classList.remove('active');
+        syncBodyScrollLock();
     }
 
     // ═══════════════════════════════════════════════════════════════════
@@ -1010,7 +1063,8 @@
             lastLessonByBook: {},
             quizHistory: [],
             articleHistory: [],
-            playlists: []
+            playlists: [],
+            customFolders: []
         };
     }
 
@@ -1054,6 +1108,7 @@
                     if (!Array.isArray(d.quizHistory)) d.quizHistory = [];
                     if (!Array.isArray(d.articleHistory)) d.articleHistory = [];
                     if (!Array.isArray(d.playlists)) d.playlists = [];
+                    if (!Array.isArray(d.customFolders)) d.customFolders = [];
                     if (!Array.isArray(d.reviewLog)) d.reviewLog = [];
                     return d;
                 }
@@ -1090,6 +1145,7 @@
         if (!state.lastLessonByBook) state.lastLessonByBook = {};
         if (!Array.isArray(state.articleHistory)) state.articleHistory = [];
         if (!Array.isArray(state.playlists)) state.playlists = [];
+        if (!Array.isArray(state.customFolders)) state.customFolders = [];
         if (!Array.isArray(state.reviewLog)) state.reviewLog = [];
         if (state.activeBookId && state.activeLessonId) {
             state.lastLessonByBook[state.activeBookId] = state.activeLessonId;
@@ -1135,6 +1191,8 @@
     function getLessonAudioCollections() { const l = getLesson(); return l ? (l.audioCollections || []) : []; }
     function getPlaylists() { return state.playlists || []; }
     function getPlaylist(id) { return getPlaylists().find(p => p.id === id); }
+    function getCustomFolders() { if (!Array.isArray(state.customFolders)) state.customFolders = []; return state.customFolders; }
+    function getCustomFolder(id) { return getCustomFolders().find(f => f.id === id); }
 
     // ═══════════════════════════════════════════════════════════════════
     // ❤️⭐🔥 — MARK MANAGEMENT
@@ -1414,6 +1472,8 @@
         document.getElementById('bookLibraryScreen').classList.remove('hidden');
         document.getElementById('mainApp').classList.add('hidden');
         document.body.classList.remove('locked');
+        if (typeof stopVocabSeqPlayer === 'function') stopVocabSeqPlayer();
+        if (typeof updateVocabPlayerVisibility === 'function') updateVocabPlayerVisibility();
         renderBookLibrary();
         closeFABPanel?.();
     }
@@ -1424,6 +1484,7 @@
         updateAppTitle();
         renderAll();
         updateReviewBanner();
+        if (typeof updateVocabPlayerVisibility === 'function') requestAnimationFrame(updateVocabPlayerVisibility);
     }
 
     function updateAppTitle() {
@@ -1881,8 +1942,10 @@
 
         const cont = document.getElementById('wordTableContainer');
         if (!cont) return;
+        vspState.listWords = words.slice();
         if (!words.length) {
             cont.innerHTML = `<div class="empty">${allWords.length ? 'نتیجه‌ای پیدا نشد' : 'هنوز کلمه‌ای نداری.'}</div>`;
+            updateVocabPlayerVisibility();
             return;
         }
 
@@ -1898,15 +1961,18 @@
             if (w.heart) marksHtml += '<span class="row-mark row-mark-heart">❤️</span>';
             if (w.star) marksHtml += '<span class="row-mark row-mark-star">⭐</span>';
             if (w.fire) marksHtml += '<span class="row-mark row-mark-fire">🔥</span>';
+            const fCount = getFolderCountForItem({ type: 'word', refId: w.id, de: wordFull });
+            const folderBtn = `<button type="button" class="row-folder-btn ${fCount > 0 ? 'has-folders' : ''}" data-row-folder="${esc(w.id)}" title="ذخیره">${bookmarkIconSvg(fCount > 0, 14)}${fCount > 0 ? `<span class="bm-count">${fCount}</span>` : ''}</button>`;
 
             return `<tr data-id="${w.id}" class="${rowClass}">
       <td class="de">${esc(w.de)}</td>
       <td class="sound-cell">${wordSpeak}</td>
       <td class="art ${articleClass(w.art)}">${esc(w.art || '–')}</td>
       <td class="plural-cell">${esc(w.plural || '–')}</td>
-      <td class="fa">
-        <span class="fa-text">${esc(w.fa)}</span>
+      <td class="fa" title="${esc(w.fa || '')}">
+        <span class="fa-text">${esc(getShortMeaning(w.fa))}</span>
         ${marksHtml ? `<span class="row-marks">${marksHtml}</span>` : ''}
+        ${folderBtn}
       </td>
     </tr>`;
         }).join('');
@@ -1914,16 +1980,23 @@
         cont.innerHTML = `<div class="table-wrap"><table>
     <thead><tr>
       <th>Deutsch</th>
-      <th>🔊</th>
+      <th class="sound-col">🔊</th>
       <th>Artikel</th>
-      <th>Plural</th>
-      <th>فارسی</th>
+      <th class="plural-col">Plural</th>
+      <th>معنی</th>
     </tr></thead>
     <tbody>${rows}</tbody>
   </table></div>`;
 
         cont.querySelectorAll('[data-word-speak]').forEach(btn => {
             btn.addEventListener('click', e => { e.stopPropagation(); speakTTS(btn.dataset.wordSpeak); });
+        });
+        cont.querySelectorAll('[data-row-folder]').forEach(btn => {
+            btn.addEventListener('click', e => {
+                e.stopPropagation();
+                const w = getWords().find(x => x.id === btn.dataset.rowFolder);
+                if (w) openSaveSheetForWord(w, () => renderWordTable());
+            });
         });
 
         cont.querySelectorAll('tbody tr').forEach(tr => {
@@ -1947,6 +2020,7 @@
                 }
             });
         });
+        syncVocabPlayerQueueAfterRender('list');
     }
 
     // ═══════════════════════════════════════════════════════════════════
@@ -1978,11 +2052,14 @@
             const order = { bad: 0, new: 1, learning: 2, good: 3 };
             words.sort((a, b) => (order[normalizeStatus(a)] || 0) - (order[normalizeStatus(b)] || 0));
         }
+        vspState.cardWords = words.slice();
         if (!words.length) {
             container.innerHTML = `<div class="empty">${getWords().length ? 'نتیجه‌ای پیدا نشد' : 'هنوز کلمه‌ای نداری'}</div>`;
+            updateVocabPlayerVisibility();
             return;
         }
 
+        const lessonNow = getLesson();
         const cardsHtml = words.map(w => {
             const st = normalizeStatus(w);
             const art = w.art && w.art !== '–' ? w.art : '';
@@ -2000,11 +2077,17 @@
                         : '';
                 return `<div class="word-card-example">
         ${sourceBadge}
-        ${renderSentenceWithAudio(ex.de, ex.fa, ex.audio, { className: 'card-example' })}
+        ${renderSentenceWithAudio(ex.de, ex.fa, ex.audio, {
+            className: 'card-example',
+            itemType: 'example',
+            sourceLabel: 'مثال لغت: ' + wordFull,
+            lessonId: lessonNow?.id || '',
+            lessonTitle: lessonNow?.title || ''
+        })}
       </div>`;
             }).join('');
             const moreExamplesBadge = totalExamples > 2
-                ? `<button class="word-card-more-examples" data-card-more="${w.id}">+${totalExamples - 2} جمله دیگر ⋮</button>`
+                ? `<button type="button" class="word-card-more-examples" data-card-more="${w.id}">مشاهده همه مثال‌ها (+${totalExamples - 2} دیگر) و جزئیات</button>`
                 : '';
 
             let artBg = 'rgba(148,163,184,0.18)';
@@ -2046,7 +2129,11 @@
           <button class="word-mark-btn-lg ${w.heart ? 'active-heart' : ''}" data-mark-heart="${w.id}" title="موردعلاقه">${w.heart ? '❤️' : '🤍'}</button>
           <button class="word-mark-btn-lg ${w.star ? 'active-star' : ''}" data-mark-star="${w.id}" title="مهم">${w.star ? '⭐' : '☆'}</button>
           <button class="word-mark-btn-lg ${w.fire ? 'active-fire' : ''}" data-mark-fire="${w.id}" title="خیلی مهم">🔥</button>
-          ${hasAnyExtra ? `<button class="word-more-btn" data-card-more="${w.id}" title="نمایش کامل">⋮</button>` : ''}
+          ${(() => {
+              const fc = getFolderCountForItem({ type: 'word', refId: w.id, de: wordFull });
+              return `<button type="button" class="word-mark-btn-lg word-folder-btn ${fc > 0 ? 'has-folders' : ''}" data-card-folder="${w.id}" title="ذخیره">${bookmarkIconSvg(fc > 0, 16)}${fc > 0 ? `<span class="sentence-save-badge">${fc}</span>` : ''}</button>`;
+          })()}
+          ${hasAnyExtra ? `<button class="word-more-btn" data-card-more="${w.id}" title="مشاهده همه مثال‌ها و جزئیات">⋮</button>` : ''}
         </div>
       </div>
       ${w.plural && w.plural !== '–' ? `<div class="word-card-plural-line"><span>📚 جمع:</span> <span class="pl-value">${esc(w.plural)}</span>${germanSpeakBtn(w.plural, { size: 'sm', title: 'پخش جمع' })}</div>` : ''}
@@ -2112,7 +2199,16 @@
         container.querySelectorAll('[data-mark-fire]').forEach(btn => {
             btn.addEventListener('click', e => { e.stopPropagation(); toggleFire(btn.dataset.markFire); });
         });
+        container.querySelectorAll('[data-card-folder]').forEach(btn => {
+            btn.addEventListener('click', e => {
+                e.stopPropagation();
+                const w = getWords().find(x => x.id === btn.dataset.cardFolder);
+                if (!w) return;
+                openSaveSheetForWord(w, () => renderCards());
+            });
+        });
         wireClickableWords(container);
+        syncVocabPlayerQueueAfterRender('cards');
         wireSentenceAudio(container);
         wireGermanSpeakButtons(container);
     }
@@ -3259,7 +3355,14 @@
               <div class="grammar-examples">
                 ${g.examples.map(ex => `
                   <div class="grammar-example">
-                    ${renderSentenceWithAudio(ex.de, ex.fa, ex.audio || '', { className: 'grammar-ex', sentenceObj: ex })}
+                    ${renderSentenceWithAudio(ex.de, ex.fa, ex.audio || '', {
+                        className: 'grammar-ex',
+                        sentenceObj: ex,
+                        itemType: 'example',
+                        sourceLabel: 'گرامر: ' + (g.title || ''),
+                        lessonId: lesson?.id || '',
+                        lessonTitle: lesson?.title || ''
+                    })}
                   </div>`).join('')}
               </div>
             </div>` : ''}
@@ -3318,8 +3421,538 @@
     }
 
     // ═══════════════════════════════════════════════════════════════════
-    // VERBS (با ❤️⭐🔥)
+    // VERBS (با حداقل ۲ مثال برای هر فعل + ❤️⭐🔥)
     // ═══════════════════════════════════════════════════════════════════
+    function normalizeVerbSentenceKey(text) {
+        return String(text || '')
+            .toLowerCase()
+            .replace(/[.,!?;:()"'«»„“”\[\]{}–—\-]/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+    }
+
+    function escapeRegexForVerb(str) {
+        return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }
+
+    function extractVerbMatchTerms(infinitive, formsObj, pastObj, perfectStr) {
+        const terms = new Set();
+        const addToken = raw => {
+            if (!raw) return;
+            String(raw).split(/[\s/,;|]+/).forEach(part => {
+                const t = part.toLowerCase().replace(/[.,!?;:()"'«»„“”\[\]{}()]/g, '').trim();
+                if (t.length >= 3 && !['ich', 'du', 'er', 'sie', 'es', 'wir', 'ihr', 'der', 'die', 'das', 'ein', 'eine', 'und', 'oder', 'nicht', 'sich', 'hat', 'ist', 'bin', 'bist', 'sind', 'seid', 'habe', 'hast', 'haben', 'habt'].includes(t)) {
+                    terms.add(t);
+                }
+            });
+        };
+        addToken(infinitive);
+        if (formsObj && typeof formsObj === 'object') {
+            Object.values(formsObj).forEach(addToken);
+        }
+        if (pastObj && typeof pastObj === 'object') {
+            Object.values(pastObj).forEach(addToken);
+        }
+        if (perfectStr) {
+            const pParts = String(perfectStr).trim().split(/\s+/);
+            if (pParts.length) addToken(pParts[pParts.length - 1]);
+        }
+        // Add regular verb stem for matching conjugated forms in lesson sentences
+        const cleanInf = String(infinitive || '').toLowerCase().replace(/[^a-zäöüß]/g, '').trim();
+        if (cleanInf.length >= 4 && /en$/.test(cleanInf)) {
+            const stem = cleanInf.slice(0, -2);
+            if (stem.length >= 3) {
+                terms.add(stem + 'e');
+                terms.add(stem + 'st');
+                terms.add(stem + 't');
+                terms.add(stem + 'et');
+            }
+        }
+        return Array.from(terms);
+    }
+
+    function sentenceMatchesVerbTerms(sentenceDe, terms) {
+        if (!sentenceDe || !terms.length) return false;
+        const low = String(sentenceDe).toLowerCase();
+        return terms.some(term => {
+            try {
+                const re = new RegExp(`(?:^|[^a-zäöüß])${escapeRegexForVerb(term)}(?:$|[^a-zäöüß])`, 'i');
+                return re.test(low);
+            } catch (e) {
+                return low.includes(term);
+            }
+        });
+    }
+
+    function buildConjugatedVerbFallback(pronoun, rawForm, infinitive, faMeaning, variant) {
+        const capPronoun = pronoun ? (pronoun.charAt(0).toUpperCase() + pronoun.slice(1)) : 'Ich';
+        const form = String(rawForm || '').trim();
+        const cleanInf = String(infinitive || '').trim();
+        const meaningLabel = faMeaning ? ` (${faMeaning})` : '';
+        if (form) {
+            const tokens = form.split(/\s+/).filter(Boolean);
+            if (tokens.length >= 2) {
+                const head = tokens[0];
+                const tail = tokens.slice(1).join(' ');
+                if (variant === 'first') {
+                    return { de: `${capPronoun} ${head} heute ${tail}.`, fa: `مثال کاربردی${meaningLabel} — حال ساده` };
+                }
+                return { de: `Wann ${head} ${pronoun.toLowerCase()} ${tail}?`, fa: `پرسش تمرینی${meaningLabel}` };
+            }
+            if (variant === 'first') {
+                return { de: `${capPronoun} ${form} heute gern.`, fa: `مثال کاربردی${meaningLabel} — حال ساده` };
+            }
+            return { de: `${capPronoun} ${form} oft.`, fa: `مثال کاربردی${meaningLabel} — تمرین جمله` };
+        }
+        if (variant === 'first') {
+            return { de: `Wir möchten heute ${cleanInf}.`, fa: `ما امروز می‌خواهیم ${faMeaning || cleanInf}.` };
+        }
+        return { de: `Kannst du das bitte ${cleanInf}?`, fa: `آیا می‌توانی لطفاً آن را ${faMeaning || cleanInf}؟` };
+    }
+
+    function collectVerbExamples(opts, lesson) {
+        const results = [];
+        const seen = new Set();
+        const pushEx = (de, fa, audio, extra) => {
+            const cleanDe = String(de || '').trim();
+            if (!cleanDe) return;
+            const key = normalizeVerbSentenceKey(cleanDe);
+            if (!key || seen.has(key)) return;
+            seen.add(key);
+            results.push({
+                de: cleanDe,
+                fa: String(fa || '').trim(),
+                audio: String(audio || '').trim(),
+                isFallback: !!(extra && extra.isFallback)
+            });
+        };
+
+        const w = opts.wordObj || null;
+        const v = opts.extraObj || null;
+        const infinitive = String(opts.infinitive || '').trim();
+        const faMeaning = String(opts.fa || '').trim();
+        const forms = opts.forms || {};
+        const past = opts.past || {};
+        const perfect = String(opts.perfect || '').trim();
+
+        // 1) Own explicit examples from word object
+        if (w) {
+            if (w.ex) pushEx(w.ex, w.exMean || '', w.exAudio || '');
+            if (Array.isArray(w.contextExamples)) {
+                w.contextExamples.forEach(cx => { if (cx && cx.de) pushEx(cx.de, cx.fa || '', cx.audio || cx.audioUrl || ''); });
+            }
+            if (Array.isArray(w.extraExamples)) {
+                w.extraExamples.forEach(ex => {
+                    if (typeof ex === 'string') pushEx(ex, '', '');
+                    else if (ex && ex.de) pushEx(ex.de, ex.fa || '', ex.audio || ex.audioUrl || '');
+                });
+            }
+        }
+
+        // 2) Own explicit examples from extraVerb object
+        if (v) {
+            if (Array.isArray(v.examples)) {
+                v.examples.forEach(ex => {
+                    if (typeof ex === 'string') pushEx(ex, '', '');
+                    else if (ex && ex.de) pushEx(ex.de, ex.fa || '', ex.audio || ex.audioUrl || '');
+                });
+            }
+            if (v.example) {
+                if (typeof v.example === 'string') pushEx(v.example, '', '');
+                else if (v.example.de) pushEx(v.example.de, v.example.fa || '', v.example.audio || '');
+            }
+        }
+
+        // 3) Search matching real sentences across the lesson (all when collectAll=true, or until 2 for card preview)
+        const collectAll = !!opts.collectAll;
+        const targetLessonCount = collectAll ? 25 : 2;
+        if (results.length < targetLessonCount && lesson) {
+            const terms = extractVerbMatchTerms(infinitive, forms, past, perfect);
+            if (terms.length) {
+                // Other words' examples in the same lesson
+                (lesson.words || []).forEach(ow => {
+                    if (results.length >= targetLessonCount) return;
+                    if (w && ow.id === w.id) return;
+                    if (ow.ex && sentenceMatchesVerbTerms(ow.ex, terms)) {
+                        pushEx(ow.ex, ow.exMean || '', ow.exAudio || '');
+                    }
+                    (ow.extraExamples || []).forEach(ex => {
+                        if (results.length >= targetLessonCount) return;
+                        const de = typeof ex === 'string' ? ex : (ex && ex.de);
+                        const fa = typeof ex === 'string' ? '' : (ex && ex.fa);
+                        const au = typeof ex === 'string' ? '' : (ex && (ex.audio || ex.audioUrl));
+                        if (de && sentenceMatchesVerbTerms(de, terms)) pushEx(de, fa, au);
+                    });
+                });
+
+                // Stories, dialogues, letters, chats
+                const contentGroups = [lesson.stories, lesson.dialogues, lesson.letters, lesson.chats];
+                contentGroups.forEach(group => {
+                    if (results.length >= targetLessonCount || !Array.isArray(group)) return;
+                    group.forEach(item => {
+                        if (results.length >= targetLessonCount || !item) return;
+                        const sents = Array.isArray(item.sentences) ? item.sentences : [];
+                        sents.forEach(sent => {
+                            if (results.length >= targetLessonCount || !sent || !sent.de) return;
+                            if (sentenceMatchesVerbTerms(sent.de, terms)) {
+                                pushEx(sent.de, sent.fa || '', sent.audio || sent.audioUrl || '');
+                            }
+                        });
+                    });
+                });
+
+                // Grammar examples
+                if (results.length < targetLessonCount && Array.isArray(lesson.grammar)) {
+                    lesson.grammar.forEach(g => {
+                        if (results.length >= targetLessonCount || !g) return;
+                        (g.examples || []).forEach(ex => {
+                            if (results.length >= targetLessonCount) return;
+                            const de = typeof ex === 'string' ? ex : (ex && ex.de);
+                            const fa = typeof ex === 'string' ? '' : (ex && ex.fa);
+                            const au = typeof ex === 'string' ? '' : (ex && (ex.audio || ex.audioUrl));
+                            if (de && sentenceMatchesVerbTerms(de, terms)) pushEx(de, fa, au);
+                        });
+                    });
+                }
+            }
+        }
+
+        // 4) Guarantee at least 2 clean examples with natural German fallback sentences
+        if (results.length < 2) {
+            if (perfect) {
+                const pClean = perfect.trim();
+                if (!/^(ich|du|er|sie|es|wir|ihr)\b/i.test(pClean)) {
+                    const auxMatch = pClean.match(/^(hat|ist|haben|sind)\s+(.+)$/i);
+                    if (auxMatch) {
+                        const aux = auxMatch[1].toLowerCase();
+                        const part = auxMatch[2];
+                        const isSein = (aux === 'ist' || aux === 'sind');
+                        const perfSentence = isSein ? `Gestern bin ich ${part}.` : `Gestern habe ich das ${part}.`;
+                        pushEx(perfSentence, `دیروز${faMeaning ? ` (${faMeaning})` : ''} — ماضی نقلی`, '', { isFallback: true });
+                    } else {
+                        pushEx(`Gestern habe ich ${pClean}.`, `دیروز${faMeaning ? ` (${faMeaning})` : ''} — ماضی نقلی`, '', { isFallback: true });
+                    }
+                }
+            }
+        }
+        if (results.length < 2) {
+            const firstFallback = buildConjugatedVerbFallback('Ich', forms['ich'], infinitive, faMeaning, 'first');
+            pushEx(firstFallback.de, firstFallback.fa, '', { isFallback: true });
+        }
+        if (results.length < 2) {
+            const secondForm = forms['du'] || forms['er/sie/es'] || forms['wir'] || '';
+            const secondPronoun = forms['du'] ? 'du' : (forms['er/sie/es'] ? 'Er' : (forms['wir'] ? 'Wir' : 'Ich'));
+            const secondFallback = buildConjugatedVerbFallback(secondPronoun, secondForm, infinitive, faMeaning, forms['du'] ? 'second' : 'first');
+            pushEx(secondFallback.de, secondFallback.fa, '', { isFallback: true });
+        }
+        if (results.length < 2) {
+            pushEx(`Wir üben heute das Verb „${infinitive}“.`, `امروز فعل «${infinitive}»${faMeaning ? ` (${faMeaning})` : ''} را تمرین می‌کنیم.`, '', { isFallback: true });
+        }
+
+        return results;
+    }
+
+    function renderVerbExamplesBlock(examples, sourceLabel, totalCount, verbIdx) {
+        if (!examples || !examples.length) return '';
+        const visible = examples.slice(0, 2);
+        const total = Math.max(Number(totalCount) || 0, examples.length);
+        const moreCount = total - visible.length;
+        const renderOne = ex => `<div class="verb-example ${ex.isFallback ? 'is-practice-example' : ''}">${renderSentenceWithAudio(ex.de, ex.fa || '', ex.audio || '', {
+            className: 'verb-example-inner',
+            showMarks: false,
+            itemType: 'example',
+            sourceLabel: sourceLabel
+        })}</div>`;
+        const footerBtn = (verbIdx !== undefined && verbIdx !== null)
+            ? `<button type="button" class="verb-open-full-btn" data-verb-open="${verbIdx}">
+                <span>مشاهده توضیحات کامل و همه مثال‌ها${moreCount > 0 ? ` (+${moreCount} دیگر)` : ''}</span>
+                <span aria-hidden="true">←</span>
+              </button>`
+            : '';
+        return `<div class="verb-examples-section">
+          <div class="verb-examples-label">💬 مثال‌ها (${visible.length}${moreCount > 0 ? ` از ${total}` : ''})</div>
+          <div class="verb-examples-list">${visible.map(renderOne).join('')}</div>
+          ${footerBtn}
+        </div>`;
+    }
+
+    function openVerbView(entry) {
+        if (!entry) return;
+        const modal = document.getElementById('wordViewModal');
+        const content = document.getElementById('wordViewContent');
+        if (!modal || !content) return;
+
+        const lesson = getLesson();
+        const w = entry.wordObj || null;
+        const v = entry.extraObj || null;
+        const infinitive = String(entry.infinitive || (w && w.de) || (v && (v.infinitive || v.verb)) || '').trim();
+        const faRaw = String(entry.fa || (w && w.fa) || (v && v.fa) || '').trim();
+        const presentConj = entry.presentConj || {};
+        const pastConj = entry.pastConj || {};
+        const perfect = String((v && v.perfect) || (w && w.forms && w.forms.perfect) || entry.perfect || '').trim();
+        const typeMap = { strong: 'بی‌قاعده (strong)', weak: 'باقاعده (weak)', mixed: 'ترکیبی (mixed)', irregular: 'بی‌قاعده' };
+        const formsOrder = [
+            { key: 'ich', label: 'ich' },
+            { key: 'du', label: 'du' },
+            { key: 'er/sie/es', label: 'er / sie / es' },
+            { key: 'wir', label: 'wir' },
+            { key: 'ihr', label: 'ihr' },
+            { key: 'sie/Sie', label: 'sie / Sie' }
+        ];
+        const extraFormLabels = { present: 'حال', past: 'گذشته', perfect: 'ماضی نقلی', future: 'آینده', imperative: 'امری', participle: 'اسم مفعول' };
+
+        const allExamples = collectVerbExamples({
+            infinitive: infinitive,
+            fa: faRaw,
+            forms: presentConj,
+            past: pastConj,
+            perfect: perfect,
+            wordObj: w,
+            extraObj: v,
+            collectAll: true
+        }, lesson);
+
+        const meaningSourceObj = Object.assign({}, v || {}, w || {}, { fa: faRaw });
+        const hasPresent = formsOrder.some(f => presentConj[f.key] && String(presentConj[f.key]).trim());
+        const hasPast = formsOrder.some(f => pastConj[f.key] && String(pastConj[f.key]).trim());
+        const extraFormKeys = Object.keys(presentConj).filter(k =>
+            !formsOrder.some(f => f.key === k) &&
+            presentConj[k] &&
+            typeof presentConj[k] !== 'object' &&
+            String(presentConj[k]).trim()
+        );
+
+        const collocations = [].concat((w && Array.isArray(w.collocations)) ? w.collocations : [], (v && Array.isArray(v.collocations)) ? v.collocations : []);
+        const synonyms = Array.from(new Set([].concat((w && Array.isArray(w.synonyms)) ? w.synonyms : [], (v && Array.isArray(v.synonyms)) ? v.synonyms : [])));
+        const related = Array.from(new Set([].concat((w && Array.isArray(w.related)) ? w.related : [], (v && Array.isArray(v.related)) ? v.related : [])));
+        const commonMistakes = Array.from(new Set([].concat((w && Array.isArray(w.commonMistakes)) ? w.commonMistakes : [], (v && Array.isArray(v.commonMistakes)) ? v.commonMistakes : [])));
+        const allNotesList = [];
+        const addNoteText = txt => {
+            const clean = String(txt || '').trim();
+            if (clean && !allNotesList.includes(clean)) allNotesList.push(clean);
+        };
+        if (v && v.explanation) addNoteText(v.explanation);
+        if (v && v.description) addNoteText(v.description);
+        if (v && v.note) addNoteText(v.note);
+        if (w && w.note) addNoteText(w.note);
+        if (v && Array.isArray(v.notes)) v.notes.forEach(addNoteText);
+        if (w && Array.isArray(w.notes)) w.notes.forEach(addNoteText);
+
+        const st = w ? normalizeStatus(w) : null;
+        const srs = w ? ensureSrs(w) : null;
+        const statusLabels = { new: 'جدید ⚪', learning: 'در یادگیری 🟡', good: 'مسلط 🟢', bad: 'بلد نیستم ❌' };
+        const saveItemPayload = w
+            ? { type: 'word', refId: w.id, de: infinitive }
+            : { type: 'word', refId: 'verb_' + normalizeVerbSentenceKey(infinitive), de: infinitive };
+        const folderCount = getFolderCountForItem(saveItemPayload);
+
+        let html = `
+    <button class="word-view-close" id="vvClose">✕</button>
+    ${w ? `<button class="word-view-edit-btn" id="vvEdit">✏️ ادیت</button>
+    <button class="word-view-delete-btn" id="vvDelete">🗑 حذف</button>` : ''}
+    <div class="word-view-header">
+      <span class="word-view-art art-verb">Verb</span>
+      <span class="word-view-de">${esc(infinitive)}</span>
+      ${germanSpeakBtn(infinitive, { size: 'md', title: 'پخش مصدر' })}
+    </div>
+    ${w && w.ipa ? `<div class="word-view-ipa">🔊 ${esc(w.ipa)}</div>` : ''}
+    ${renderAllWordMeaningsHtml(meaningSourceObj)}
+    ${((v && (v.type || v.isSeparable !== undefined || v.perfect)) || (w && (w.difficulty || (Array.isArray(w.tags) && w.tags.length))) || perfect) ? `
+      <div class="wv-meta-row">
+        ${v && v.type ? `<span class="verb-meta-badge type-${esc(String(v.type).toLowerCase())}">${esc(typeMap[v.type] || v.type)}</span>` : ''}
+        ${v && v.isSeparable === true ? `<span class="verb-meta-badge separable">✂️ جداشدنی</span>` : ''}
+        ${v && v.isSeparable === false ? `<span class="verb-meta-badge">غیرجداشدنی</span>` : ''}
+        ${perfect ? `<span class="verb-meta-badge perfect">Perfekt: ${esc(perfect)} ${germanSpeakBtn(perfect, { size: 'xs', title: 'پخش ماضی نقلی' })}</span>` : ''}
+        ${w && w.difficulty ? `<span class="wv-meta-chip difficulty">سطح ${esc(w.difficulty)}</span>` : ''}
+        ${w && Array.isArray(w.tags) ? w.tags.map(t => `<span class="wv-meta-chip tag">#${esc(t)}</span>`).join('') : ''}
+      </div>` : ''}
+    <div class="word-view-actions-row">
+      <button class="btn btn-sm btn-primary" id="vvSpeak">🔊 تلفظ</button>
+      ${w ? `
+        <button class="btn btn-sm ${w.heart ? 'btn-heart' : ''}" id="vvHeart" style="${w.heart ? 'background:var(--heart-color);color:#fff;' : ''}">${w.heart ? '❤️' : '🤍'} موردعلاقه</button>
+        <button class="btn btn-sm ${w.star ? 'btn-star' : ''}" id="vvStar" style="${w.star ? 'background:var(--warning);color:#000;' : ''}">${w.star ? '⭐' : '☆'} مهم</button>
+        <button class="btn btn-sm ${w.fire ? 'btn-fire' : ''}" id="vvFire" style="${w.fire ? 'background:var(--fire-color);color:#fff;' : ''}">🔥 خیلی مهم</button>
+        <span class="btn btn-sm" style="background:${st === 'good' ? 'var(--accent)' : st === 'learning' ? 'var(--warning)' : st === 'bad' ? 'var(--danger)' : 'var(--bg-3)'};color:${st === 'new' ? 'var(--text)' : st === 'learning' ? '#1a1408' : '#fff'};border:${st === 'new' ? '1px solid var(--border-strong)' : 'none'};cursor:default;">${statusLabels[st] || st}</span>
+        <span class="btn btn-sm" style="background:var(--bg-3);cursor:default;">📦 جعبه ${srs.box}</span>
+      ` : ''}
+    </div>
+    <div class="word-view-media-row">
+      <button class="btn btn-sm wv-save-btn" id="vvFolder" style="background:var(--primary,#6366f1);color:#fff;display:inline-flex;align-items:center;gap:5px;">${bookmarkIconSvg(folderCount > 0, 15)} ذخیره (${folderCount})</button>
+      ${w ? `<button class="btn btn-sm" id="vvAddVideo" style="background:var(--info);color:#fff;">🎬 ویدیو (${(w.videos || []).length})</button>
+      <button class="btn btn-sm" id="vvAddAudio" style="background:var(--purple);color:#fff;">🎙 آدیو (${(w.audios || []).length})</button>` : ''}
+    </div>`;
+
+        if (hasPresent) {
+            html += `<div class="word-view-section">
+      <h4>🔤 صرف در حال ساده (Präsens)</h4>
+      <div class="verb-conj-grid vv-conj-grid">
+        ${formsOrder.filter(f => presentConj[f.key] && String(presentConj[f.key]).trim()).map(f => `
+          <div class="verb-conj-cell">
+            <span class="verb-pronoun">${esc(f.label)}</span>
+            <span class="verb-form">${esc(presentConj[f.key])}</span>
+            ${germanSpeakBtn(presentConj[f.key], { size: 'xs', title: 'پخش' })}
+          </div>`).join('')}
+      </div>
+    </div>`;
+        }
+
+        if (hasPast) {
+            html += `<div class="word-view-section" style="border-right-color:var(--purple);">
+      <h4>⏪ صرف در گذشته ساده (Präteritum)</h4>
+      <div class="verb-conj-grid vv-conj-grid">
+        ${formsOrder.filter(f => pastConj[f.key] && String(pastConj[f.key]).trim()).map(f => `
+          <div class="verb-conj-cell">
+            <span class="verb-pronoun">${esc(f.label)}</span>
+            <span class="verb-form">${esc(pastConj[f.key])}</span>
+            ${germanSpeakBtn(pastConj[f.key], { size: 'xs', title: 'پخش' })}
+          </div>`).join('')}
+      </div>
+    </div>`;
+        }
+
+        if (extraFormKeys.length) {
+            html += `<div class="word-view-section" style="border-right-color:var(--info);">
+      <h4>📌 سایر شکل‌های فعل</h4>
+      <div class="conjugation-grid">
+        ${extraFormKeys.map(k => `<div class="conj-row"><span class="conj-label">${esc(extraFormLabels[k] || k)}</span><span class="conj-value">${esc(presentConj[k])}${germanSpeakBtn(presentConj[k], { size: 'sm', title: 'پخش' })}</span></div>`).join('')}
+      </div>
+    </div>`;
+        }
+
+        if (allExamples.length) {
+            html += `<div class="word-view-section" style="border-right-color:var(--warning);">
+      <h4>💬 همه مثال‌ها (${allExamples.length})</h4>
+      <div class="extra-examples-list">
+        ${allExamples.map(ex => `<div class="extra-example-item ${ex.isFallback ? 'is-practice-example' : ''}">
+          ${renderSentenceWithAudio(ex.de, ex.fa || '', ex.audio || '', {
+              className: 'wv-example',
+              showMarks: false,
+              itemType: 'example',
+              sourceLabel: 'فعل: ' + infinitive
+          })}
+        </div>`).join('')}
+      </div>
+    </div>`;
+        }
+
+        if (allNotesList.length) {
+            html += `<div class="word-view-section" style="border-right-color:var(--info);">
+      <h4>📝 توضیحات و نکات (${allNotesList.length})</h4>
+      <div class="notes-inline-list">
+        ${allNotesList.map(n => `<div class="note-inline-item">${formatBidiProse(n)}</div>`).join('')}
+      </div>
+    </div>`;
+        }
+
+        if (collocations.length) {
+            html += `<div class="word-view-section" style="border-right-color:var(--info);">
+      <h4>🔗 ترکیب‌های رایج</h4>
+      <div class="chips-list">${collocations.map(c => {
+          const de = c.de || c;
+          return `<span class="chip collocation">${esc(de)}${c.fa ? ' — ' + esc(c.fa) : ''}${germanSpeakBtn(de, { size: 'xs', title: 'پخش' })}</span>`;
+      }).join('')}</div>
+    </div>`;
+        }
+
+        if (synonyms.length) {
+            html += `<div class="word-view-section" style="border-right-color:var(--accent);">
+      <h4>🔗 مترادف‌ها</h4>
+      <div class="chips-list">${synonyms.map(s => `<span class="chip synonym">${esc(s)}${germanSpeakBtn(s, { size: 'xs', title: 'پخش' })}</span>`).join('')}</div>
+    </div>`;
+        }
+
+        if (related.length) {
+            html += `<div class="word-view-section" style="border-right-color:var(--purple);">
+      <h4>📎 کلمات مرتبط</h4>
+      <div class="chips-list">${related.map(s => `<span class="chip related">${esc(s)}${germanSpeakBtn(s, { size: 'xs', title: 'پخش' })}</span>`).join('')}</div>
+    </div>`;
+        }
+
+        if (commonMistakes.length) {
+            html += `<div class="word-view-section" style="border-right-color:var(--danger);">
+      <h4>⚠️ اشتباهات رایج</h4>
+      <div class="notes-inline-list">${commonMistakes.map(m => `<div class="note-inline-item mistake-item">${formatBidi(m)}</div>`).join('')}</div>
+    </div>`;
+        }
+
+        content.innerHTML = html;
+        modal.classList.add('active');
+        syncBodyScrollLock();
+
+        const closeModal = () => {
+            modal.classList.remove('active');
+            syncBodyScrollLock();
+        };
+        document.getElementById('vvClose')?.addEventListener('click', closeModal);
+        document.getElementById('vvSpeak')?.addEventListener('click', () => speakTTS(infinitive));
+        if (w) {
+            document.getElementById('vvEdit')?.addEventListener('click', () => {
+                closeModal();
+                openWordEdit(w.id);
+            });
+            document.getElementById('vvDelete')?.addEventListener('click', async () => {
+                if (!(await appConfirm(`حذف «${w.de}»؟`))) return;
+                const l = getLesson();
+                l.words = l.words.filter(x => x.id !== w.id);
+                save();
+                closeModal();
+                renderAll(); populateLessonTargets();
+                toast('حذف شد', 'success');
+            });
+            document.getElementById('vvHeart')?.addEventListener('click', () => {
+                toggleHeart(w.id);
+                renderVerbsTab();
+                openVerbView(entry);
+            });
+            document.getElementById('vvStar')?.addEventListener('click', () => {
+                toggleStar(w.id);
+                renderVerbsTab();
+                openVerbView(entry);
+            });
+            document.getElementById('vvFire')?.addEventListener('click', () => {
+                toggleFire(w.id);
+                renderVerbsTab();
+                openVerbView(entry);
+            });
+            document.getElementById('vvAddVideo')?.addEventListener('click', () => {
+                closeModal();
+                openWordMediaModal(w.id, 'video');
+            });
+            document.getElementById('vvAddAudio')?.addEventListener('click', () => {
+                closeModal();
+                openWordMediaModal(w.id, 'audio');
+            });
+        }
+        document.getElementById('vvFolder')?.addEventListener('click', () => {
+            const onSaved = () => {
+                const btn = document.getElementById('vvFolder');
+                const fc = getFolderCountForItem(saveItemPayload);
+                if (btn) btn.innerHTML = `${bookmarkIconSvg(fc > 0, 15)} ذخیره (${fc})`;
+                renderWordTable();
+                renderCards();
+            };
+            if (w) {
+                openSaveSheetForWord(w, onSaved);
+            } else {
+                const lessonNow = getLesson();
+                openSaveSheet({
+                    type: 'word',
+                    refId: saveItemPayload.refId,
+                    bookId: state.activeBookId || '',
+                    lessonId: lessonNow ? lessonNow.id : '',
+                    lessonTitle: lessonNow ? lessonNow.title : '',
+                    source: 'فعل' + (lessonNow ? ' · ' + lessonNow.title : ''),
+                    de: infinitive,
+                    fa: faRaw
+                }, { onChange: onSaved });
+            }
+        });
+        wireClickableWords(content);
+        wireSentenceAudio(content);
+        wireGermanSpeakButtons(content);
+        if (autoPlayWord) setTimeout(() => speakTTS(infinitive), 200);
+    }
+
     function renderVerbsTab() {
         const cont = document.getElementById('verbsList');
         if (!cont) return;
@@ -3342,13 +3975,54 @@
             { key: 'sie/Sie', label: 'sie / Sie' }
         ];
 
+        const extraByInf = new Map();
+        extraVerbs.forEach(ev => {
+            if (!ev) return;
+            const key = normalizeVerbSentenceKey(ev.infinitive || ev.verb || '');
+            if (key) extraByInf.set(key, ev);
+        });
+        const wordByInf = new Map();
+        verbWords.forEach(vw => {
+            const key = normalizeVerbSentenceKey(vw.de || '');
+            if (key) wordByInf.set(key, vw);
+        });
+
         let html = '';
+        const verbEntries = [];
+        const typeMap = { strong: 'بی‌قاعده (strong)', weak: 'باقاعده (weak)', mixed: 'ترکیبی (mixed)', irregular: 'بی‌قاعده' };
+        const renderedExtraKeys = new Set();
 
         verbWords.forEach(w => {
-            const forms = w.forms || {};
+            const wKey = normalizeVerbSentenceKey(w.de || '');
+            const matchedExtra = extraByInf.get(wKey) || null;
+            if (matchedExtra) renderedExtraKeys.add(wKey);
+            const forms = (w.forms && Object.keys(w.forms).length) ? w.forms : ((matchedExtra && (matchedExtra.present || matchedExtra.conjugation)) || {});
+            const pastConj = (matchedExtra && matchedExtra.past) || {};
             const hasForms = formsOrder.some(f => forms[f.key] && String(forms[f.key]).trim());
+            const hasPast = formsOrder.some(f => pastConj[f.key] && String(pastConj[f.key]).trim());
             const markClass = w.fire ? 'card-fire-soft' : (w.star ? 'card-star-soft' : (w.heart ? 'card-heart-soft' : ''));
-            html += `<div class="verb-card ${markClass}" data-verb-id="${w.id}">
+            const verbExamples = collectVerbExamples({
+                infinitive: w.de,
+                fa: w.fa,
+                forms: forms,
+                past: pastConj,
+                perfect: (matchedExtra && matchedExtra.perfect) || '',
+                wordObj: w,
+                extraObj: matchedExtra,
+                collectAll: true
+            }, lesson);
+            const idx = verbEntries.length;
+            verbEntries.push({
+                infinitive: w.de,
+                fa: w.fa,
+                presentConj: forms,
+                pastConj: pastConj,
+                perfect: (matchedExtra && matchedExtra.perfect) || '',
+                wordObj: w,
+                extraObj: matchedExtra
+            });
+
+            html += `<div class="verb-card verb-card-clickable ${markClass}" data-verb-id="${w.id}" data-verb-idx="${idx}" title="برای مشاهده توضیحات کامل و همه مثال‌ها کلیک کنید">
         <div class="verb-card-header">
           <span class="verb-word">${esc(w.de)}</span>
           ${germanSpeakBtn(w.de, { size: 'sm', title: 'پخش مصدر' })}
@@ -3359,6 +4033,15 @@
             <button class="word-mark-btn-lg ${w.fire ? 'active-fire' : ''}" data-verb-fire="${w.id}" title="خیلی مهم">🔥</button>
           </div>
         </div>`;
+            if (matchedExtra && (matchedExtra.type || matchedExtra.isSeparable !== undefined || matchedExtra.perfect)) {
+                const typeCls = matchedExtra.type ? `type-${esc(String(matchedExtra.type).toLowerCase())}` : '';
+                html += `<div class="verb-badges-row">`;
+                if (matchedExtra.type) html += `<span class="verb-meta-badge ${typeCls}">${esc(typeMap[matchedExtra.type] || matchedExtra.type)}</span>`;
+                if (matchedExtra.isSeparable === true) html += `<span class="verb-meta-badge separable">✂️ جداشدنی</span>`;
+                else if (matchedExtra.isSeparable === false) html += `<span class="verb-meta-badge">غیرجداشدنی</span>`;
+                if (matchedExtra.perfect) html += `<span class="verb-meta-badge perfect">Perfekt: ${esc(matchedExtra.perfect)} ${germanSpeakBtn(matchedExtra.perfect, { size: 'xs', title: 'پخش ماضی نقلی' })}</span>`;
+                html += `</div>`;
+            }
             if (hasForms) {
                 html += `<div class="verb-conj-grid">`;
                 formsOrder.forEach(f => {
@@ -3375,8 +4058,23 @@
             } else {
                 html += `<div class="verb-no-conj">⚠️ صرف برای این فعل ثبت نشده است</div>`;
             }
-            if (w.ex) {
-                html += `<div class="verb-example">${renderSentenceWithAudio(w.ex, w.exMean || '', w.exAudio || '', { className: 'verb-example' })}</div>`;
+            if (hasPast) {
+                html += `<div class="verb-tense-title">Präteritum (گذشته ساده)</div><div class="verb-conj-grid">`;
+                formsOrder.forEach(f => {
+                    const val = pastConj[f.key];
+                    if (val && String(val).trim()) {
+                        html += `<div class="verb-conj-cell">
+              <span class="verb-pronoun">${esc(f.label)}</span>
+              <span class="verb-form">${esc(val)}</span>
+              ${germanSpeakBtn(val, { size: 'xs', title: 'پخش' })}
+            </div>`;
+                    }
+                });
+                html += `</div>`;
+            }
+            html += renderVerbExamplesBlock(verbExamples, 'فعل: ' + (w.de || ''), verbExamples.length, idx);
+            if (matchedExtra && matchedExtra.note) {
+                html += `<div class="verb-note-box bidi-box-row"><span class="bidi-box-icon" aria-hidden="true">📝</span><div class="bidi-box-body">${formatBidiProse(matchedExtra.note)}</div></div>`;
             }
             html += `</div>`;
         });
@@ -3385,17 +4083,40 @@
             if (!v) return;
             const titleVerb = (v.infinitive || v.verb || '').toString().trim();
             if (!titleVerb) return;
-            const presentConj = v.present || v.conjugation || {};
+            const vKey = normalizeVerbSentenceKey(titleVerb);
+            if (renderedExtraKeys.has(vKey)) return; // Already merged into verbWords card
+            const matchedWord = wordByInf.get(vKey) || null;
+            const presentConj = v.present || v.conjugation || (matchedWord && matchedWord.forms) || {};
             const pastConj = v.past || {};
             const hasPresent = formsOrder.some(f => presentConj[f.key] && String(presentConj[f.key]).trim());
             const hasPast = formsOrder.some(f => pastConj[f.key] && String(pastConj[f.key]).trim());
-            const typeMap = { strong: 'بی‌قاعده (strong)', weak: 'باقاعده (weak)', mixed: 'ترکیبی (mixed)', irregular: 'بی‌قاعده' };
             const typeCls = v.type ? `type-${esc(String(v.type).toLowerCase())}` : '';
-            html += `<div class="verb-card">
+            const verbExamples = collectVerbExamples({
+                infinitive: titleVerb,
+                fa: v.fa || (matchedWord && matchedWord.fa) || '',
+                forms: presentConj,
+                past: pastConj,
+                perfect: v.perfect || '',
+                wordObj: matchedWord,
+                extraObj: v,
+                collectAll: true
+            }, lesson);
+            const idx = verbEntries.length;
+            verbEntries.push({
+                infinitive: titleVerb,
+                fa: v.fa || (matchedWord && matchedWord.fa) || '',
+                presentConj: presentConj,
+                pastConj: pastConj,
+                perfect: v.perfect || '',
+                wordObj: matchedWord,
+                extraObj: v
+            });
+
+            html += `<div class="verb-card verb-card-clickable" data-verb-idx="${idx}" title="برای مشاهده توضیحات کامل و همه مثال‌ها کلیک کنید">
         <div class="verb-card-header">
           <span class="verb-word">${esc(titleVerb)}</span>
           ${germanSpeakBtn(titleVerb, { size: 'sm', title: 'پخش مصدر' })}
-          <span class="verb-meaning">${esc(v.fa || '')}</span>
+          <span class="verb-meaning">${esc(v.fa || (matchedWord && matchedWord.fa) || '')}</span>
         </div>`;
             if (v.type || v.isSeparable !== undefined || v.perfect) {
                 html += `<div class="verb-badges-row">`;
@@ -3433,15 +4154,7 @@
                 });
                 html += `</div>`;
             }
-            if (Array.isArray(v.examples) && v.examples.length) {
-                html += `<div class="verb-examples-list">${v.examples.map(ex => {
-                    const de = typeof ex === 'string' ? ex : (ex && ex.de ? ex.de : '');
-                    const fa = typeof ex === 'string' ? '' : (ex && ex.fa ? ex.fa : '');
-                    return de ? `<div class="verb-example">${renderSentenceWithAudio(de, fa, (ex && ex.audio) || '', { className: 'verb-example', showMarks: false })}</div>` : '';
-                }).join('')}</div>`;
-            } else if (v.example) {
-                html += `<div class="verb-example">${renderSentenceWithAudio(v.example, '', '', { className: 'verb-example', showMarks: false })}</div>`;
-            }
+            html += renderVerbExamplesBlock(verbExamples, 'فعل: ' + titleVerb, verbExamples.length, idx);
             if (v.note) {
                 html += `<div class="verb-note-box bidi-box-row"><span class="bidi-box-icon" aria-hidden="true">📝</span><div class="bidi-box-body">${formatBidiProse(v.note)}</div></div>`;
             }
@@ -3451,6 +4164,22 @@
         cont.innerHTML = html;
         wireGermanSpeakButtons(cont);
         wireSentenceAudio(cont);
+        wireClickableWords(cont);
+
+        cont.querySelectorAll('.verb-card[data-verb-idx]').forEach(card => {
+            card.addEventListener('click', e => {
+                if (e.target.closest('button, .german-speak-btn, .clickable-word, .sent-audio-btn, .sent-save-btn, .verb-actions, a, input, select, textarea')) return;
+                const entry = verbEntries[Number(card.dataset.verbIdx)];
+                if (entry) openVerbView(entry);
+            });
+        });
+        cont.querySelectorAll('[data-verb-open]').forEach(btn => {
+            btn.addEventListener('click', e => {
+                e.stopPropagation();
+                const entry = verbEntries[Number(btn.dataset.verbOpen)];
+                if (entry) openVerbView(entry);
+            });
+        });
 
         cont.querySelectorAll('[data-verb-heart]').forEach(btn => {
             btn.addEventListener('click', e => {
@@ -3483,8 +4212,38 @@
 
     // file 3-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
     // ═══════════════════════════════════════════════════════════════════
-    // SENTENCE WITH AUDIO (🔊 + 📖 + ❤️⭐🔥)
+    // SENTENCE WITH AUDIO (Compact Mobile-first: 🔊 + 🔖 Save/Actions Sheet)
     // ═══════════════════════════════════════════════════════════════════
+    const _sentMetaRegistry = new Map();
+    let _sentMetaSeq = 0;
+
+    function registerSentenceMeta(meta) {
+        const key = 'sm_' + (++_sentMetaSeq);
+        if (_sentMetaRegistry.size > 2000) {
+            const firstKey = _sentMetaRegistry.keys().next().value;
+            if (firstKey) _sentMetaRegistry.delete(firstKey);
+        }
+        _sentMetaRegistry.set(key, meta);
+        return key;
+    }
+
+    function buildSentenceMetaBadges(sentenceObj, itemInfo) {
+        const badges = [];
+        if (sentenceObj) {
+            if (sentenceObj.heart) badges.push(`<span class="sentence-mini-badge is-mark-heart">❤️</span>`);
+            if (sentenceObj.star) badges.push(`<span class="sentence-mini-badge is-mark-star">⭐</span>`);
+            if (sentenceObj.fire) badges.push(`<span class="sentence-mini-badge is-mark-fire">🔥</span>`);
+        }
+        const matchedFolders = getFoldersContainingItem(itemInfo);
+        matchedFolders.slice(0, 2).forEach(f => {
+            badges.push(`<span class="sentence-mini-badge" style="border-color:${esc(safeCoverColor(f.color))}55;">${esc(f.emoji && f.emoji !== '📁' ? f.emoji : '🔖')} ${esc(f.name)}</span>`);
+        });
+        if (matchedFolders.length > 2) {
+            badges.push(`<span class="sentence-mini-badge">+${matchedFolders.length - 2}</span>`);
+        }
+        return badges.length ? `<div class="sentence-meta-badges">${badges.join('')}</div>` : '';
+    }
+
     function renderSentenceWithAudio(sentenceDe, sentenceFa, audioUrl, options) {
         options = options || {};
         const showAudio = options.showAudio !== false;
@@ -3493,47 +4252,79 @@
         const sentenceObj = options.sentenceObj || null;
         const extraClass = options.className || '';
         const highlighted = highlightClickableWords(sentenceDe);
+        const lessonNow = getLesson();
+
+        const itemInfo = {
+            type: options.itemType || (sentenceObj ? 'sentence' : 'example'),
+            refId: (sentenceObj && sentenceObj.id) || options.refId || '',
+            bookId: state.activeBookId || '',
+            lessonId: options.lessonId || (lessonNow ? lessonNow.id : ''),
+            lessonTitle: options.lessonTitle || (lessonNow ? lessonNow.title : ''),
+            source: options.sourceLabel || (sentenceObj ? 'جمله' : 'مثال'),
+            de: String(sentenceDe || '').trim(),
+            fa: String(sentenceFa || '').trim(),
+            audio: String(audioUrl || '').trim()
+        };
+
+        const savedCount = getFolderCountForItem(itemInfo);
+        const hasMark = !!(sentenceObj && (sentenceObj.heart || sentenceObj.star || sentenceObj.fire));
+        const hasSaved = savedCount > 0 || hasMark;
+
+        const metaKey = registerSentenceMeta({
+            item: itemInfo,
+            sentenceObj: sentenceObj,
+            showGrammar: showGrammar && !!(sentenceDe && String(sentenceDe).trim()),
+            showMarks: showMarks && !!sentenceObj
+        });
 
         let actionBtns = '';
         if (showAudio && sentenceDe && String(sentenceDe).trim()) {
             const hasAudio = audioUrl && audioUrl.trim();
-            actionBtns += `<button class="sentence-action-btn sentence-speak-btn ${hasAudio ? 'has-audio' : ''}" 
+            actionBtns += `<button type="button" class="sentence-action-btn sentence-speak-btn ${hasAudio ? 'has-audio' : ''}" 
         data-sentence-speak="${esc(sentenceDe)}" 
         data-sentence-audio="${esc(audioUrl || '')}" 
         title="${hasAudio ? 'پخش فایل صوتی' : 'تلفظ آلمانی'}">
         ${hasAudio ? '🎵' : '🔊'}
       </button>`;
         }
-        if (showGrammar && sentenceDe && String(sentenceDe).trim()) {
-            const hasRichGrammar = !!(sentenceObj && (
-                (Array.isArray(sentenceObj.wordByWord) && sentenceObj.wordByWord.length) ||
-                sentenceObj.structure ||
-                (Array.isArray(sentenceObj.grammarPoints) && sentenceObj.grammarPoints.length)
-            ));
-            actionBtns += `<button class="sentence-action-btn sentence-grammar-btn ${hasRichGrammar ? 'has-grammar' : ''}" 
-        data-sentence-grammar="${esc(sentenceDe)}" 
-        data-sentence-fa="${esc(sentenceFa || '')}"
-        title="${hasRichGrammar ? '📖 نکته گرامری و تحلیل جمله' : '📖 ساختار و گرامر جمله'}">📖</button>`;
-        }
-        if (showMarks && sentenceObj) {
-            actionBtns += `<button class="sentence-action-btn sentence-mark-btn ${sentenceObj.heart ? 'active-heart' : ''}" 
-        data-sentence-mark-heart="${esc(sentenceObj.id || '')}" 
-        title="موردعلاقه">${sentenceObj.heart ? '❤️' : '🤍'}</button>`;
-            actionBtns += `<button class="sentence-action-btn sentence-mark-btn ${sentenceObj.star ? 'active-star' : ''}" 
-        data-sentence-mark-star="${esc(sentenceObj.id || '')}" 
-        title="مهم">${sentenceObj.star ? '⭐' : '☆'}</button>`;
-            actionBtns += `<button class="sentence-action-btn sentence-mark-btn ${sentenceObj.fire ? 'active-fire' : ''}" 
-        data-sentence-mark-fire="${esc(sentenceObj.id || '')}" 
-        title="خیلی مهم">🔥</button>`;
+        if (sentenceDe && String(sentenceDe).trim()) {
+            actionBtns += `<button type="button" class="sentence-action-btn sentence-save-btn ${hasSaved ? 'has-saved' : ''}" 
+        data-sentence-menu="${esc(metaKey)}" 
+        title="ذخیره و گزینه‌ها">
+        ${bookmarkIconSvg(hasSaved, 15)}${savedCount > 0 ? `<span class="sentence-save-badge">${savedCount}</span>` : ''}
+      </button>`;
         }
 
-        return `<div class="sentence-with-audio ${extraClass}" data-sentence-id="${sentenceObj ? esc(sentenceObj.id) : ''}">
+        const badgesHtml = buildSentenceMetaBadges(sentenceObj, itemInfo);
+
+        return `<div class="sentence-with-audio ${extraClass}" data-sentence-id="${sentenceObj ? esc(sentenceObj.id) : ''}" data-sent-meta-key="${esc(metaKey)}">
     <div class="sentence-de-row">
       <span class="sentence-de-text">${highlighted}</span>
       <div class="sentence-actions">${actionBtns}</div>
     </div>
     ${sentenceFa ? `<div class="sentence-fa">${esc(sentenceFa)}</div>` : ''}
+    ${badgesHtml}
   </div>`;
+    }
+
+    function refreshSentenceBadgesInDOM(metaKey) {
+        if (!metaKey) return;
+        const entry = _sentMetaRegistry.get(metaKey);
+        if (!entry) return;
+        const savedCount = getFolderCountForItem(entry.item);
+        const hasMark = !!(entry.sentenceObj && (entry.sentenceObj.heart || entry.sentenceObj.star || entry.sentenceObj.fire));
+        const hasSaved = savedCount > 0 || hasMark;
+        document.querySelectorAll(`[data-sent-meta-key="${metaKey}"]`).forEach(wrap => {
+            const btn = wrap.querySelector('[data-sentence-menu]');
+            if (btn) {
+                btn.classList.toggle('has-saved', hasSaved);
+                btn.innerHTML = `${bookmarkIconSvg(hasSaved, 15)}${savedCount > 0 ? `<span class="sentence-save-badge">${savedCount}</span>` : ''}`;
+            }
+            const oldBadges = wrap.querySelector('.sentence-meta-badges');
+            const html = buildSentenceMetaBadges(entry.sentenceObj, entry.item);
+            if (oldBadges) oldBadges.remove();
+            if (html) wrap.insertAdjacentHTML('beforeend', html);
+        });
     }
 
     function wireSentenceAudio(container) {
@@ -3547,40 +4338,21 @@
                 speak(btn.dataset.sentenceSpeak, btn.dataset.sentenceAudio);
             });
         });
-        container.querySelectorAll('[data-sentence-grammar]').forEach(btn => {
+        container.querySelectorAll('[data-sentence-menu]').forEach(btn => {
             if (btn._wired) return;
             btn._wired = true;
             btn.addEventListener('click', e => {
                 e.stopPropagation();
                 e.preventDefault();
-                openGrammarExplainModal(btn.dataset.sentenceGrammar, btn.dataset.sentenceFa);
-            });
-        });
-        container.querySelectorAll('[data-sentence-mark-heart]').forEach(btn => {
-            if (btn._wired) return;
-            btn._wired = true;
-            btn.addEventListener('click', e => {
-                e.stopPropagation();
-                e.preventDefault();
-                handleSentenceMark(btn.dataset.sentenceMarkHeart, 'heart', btn);
-            });
-        });
-        container.querySelectorAll('[data-sentence-mark-star]').forEach(btn => {
-            if (btn._wired) return;
-            btn._wired = true;
-            btn.addEventListener('click', e => {
-                e.stopPropagation();
-                e.preventDefault();
-                handleSentenceMark(btn.dataset.sentenceMarkStar, 'star', btn);
-            });
-        });
-        container.querySelectorAll('[data-sentence-mark-fire]').forEach(btn => {
-            if (btn._wired) return;
-            btn._wired = true;
-            btn.addEventListener('click', e => {
-                e.stopPropagation();
-                e.preventDefault();
-                handleSentenceMark(btn.dataset.sentenceMarkFire, 'fire', btn);
+                const key = btn.dataset.sentenceMenu;
+                const entry = _sentMetaRegistry.get(key);
+                if (!entry) return;
+                openSaveSheet(entry.item, {
+                    sentenceObj: entry.sentenceObj,
+                    showGrammar: entry.showGrammar,
+                    showMarks: entry.showMarks,
+                    onChange: () => refreshSentenceBadgesInDOM(key)
+                });
             });
         });
     }
@@ -3596,19 +4368,6 @@
         sent.fire = false;
         if (!wasActive) sent[level] = true;
         save();
-        // آپدیت UI
-        const parent = btn.parentElement;
-        if (parent) {
-            parent.querySelectorAll('.sentence-mark-btn').forEach(b => {
-                b.classList.remove('active-heart', 'active-star', 'active-fire');
-            });
-            const hb = parent.querySelector('[data-sentence-mark-heart]');
-            if (hb) { hb.classList.toggle('active-heart', sent.heart); hb.textContent = sent.heart ? '❤️' : '🤍'; }
-            const sb = parent.querySelector('[data-sentence-mark-star]');
-            if (sb) { sb.classList.toggle('active-star', sent.star); sb.textContent = sent.star ? '⭐' : '☆'; }
-            const fb = parent.querySelector('[data-sentence-mark-fire]');
-            if (fb) fb.classList.toggle('active-fire', sent.fire);
-        }
         const msg = sent.heart ? '❤️ به موردعلاقه‌ها اضافه شد' :
             sent.star ? '⭐ به مهم‌ها اضافه شد' :
                 sent.fire ? '🔥 به خیلی مهم‌ها اضافه شد' :
@@ -3761,28 +4520,107 @@
     }
 
     // ═══════════════════════════════════════════════════════════════════
-    // CLICKABLE WORDS
+    // CLICKABLE WORDS & WORD CARD POPUP
     // ═══════════════════════════════════════════════════════════════════
-    function findWordAnywhere(wordText) {
+    function syncBodyScrollLock() {
+        const hasOpen = !!(
+            document.querySelector('.modal-overlay.active') ||
+            document.querySelector('.story-reader-modal.active') ||
+            document.querySelector('.word-view-modal.active') ||
+            document.querySelector('.word-edit-modal.active') ||
+            document.querySelector('.word-tooltip-modal.active')
+        );
+        document.body.classList.toggle('locked', hasOpen);
+    }
+
+    function cleanWordToken(str) {
+        return String(str || '').toLowerCase().replace(/[.,!?;:()"'«»„“”\[\]{}–—\-]/g, '').trim();
+    }
+
+    function wordMatchesToken(w, clean) {
+        if (!w || !clean) return false;
+        const wClean = cleanWordToken(w.de);
+        if (wClean === clean || String(w.de || '').toLowerCase() === clean) return true;
+        if (wClean && wClean.includes('/')) {
+            if (wClean.split('/').some(p => p.trim() === clean)) return true;
+        }
+        if (w.plural && w.plural !== '–' && w.plural !== '-') {
+            const pClean = cleanWordToken(w.plural);
+            if (pClean && pClean === clean) return true;
+        }
+        if (clean.length >= 3 && w.forms && typeof w.forms === 'object') {
+            for (const val of Object.values(w.forms)) {
+                const vStr = String(val || '').trim();
+                if (!vStr) continue;
+                const tokens = vStr.split(/\s+/);
+                if (tokens.some(t => cleanWordToken(t) === clean)) return true;
+            }
+        }
+        return false;
+    }
+
+    function findWordInLesson(lesson, clean, exactOnly) {
+        if (!lesson || !clean) return null;
+        const words = lesson.words || [];
+        const exact = words.find(w => {
+            const wClean = cleanWordToken(w.de);
+            return wClean === clean || String(w.de || '').toLowerCase() === clean;
+        });
+        if (exact) return exact;
+        if (exactOnly) return null;
+        const rich = words.find(w => wordMatchesToken(w, clean));
+        if (rich) return rich;
+        // Fallback: match extra verb conjugation -> word in same lesson if available
+        if (clean.length >= 3 && Array.isArray(lesson.verbs)) {
+            for (const ev of lesson.verbs) {
+                if (!ev) continue;
+                const inf = String(ev.infinitive || ev.verb || '').trim();
+                if (!inf) continue;
+                const terms = extractVerbMatchTerms(inf, ev.present || ev.conjugation || {}, ev.past || {}, ev.perfect || '');
+                if (terms.includes(clean)) {
+                    const matched = words.find(w => cleanWordToken(w.de) === cleanWordToken(inf));
+                    if (matched) return matched;
+                }
+            }
+        }
+        return null;
+    }
+
+    function findWordAnywhere(wordText, preferredLessonId) {
         if (!wordText) return null;
         const book = getBook();
         if (!book) return null;
-        const clean = wordText.toLowerCase().replace(/[.,!?;:()"'«»„“”–—\-]/g, '').trim();
+        const clean = cleanWordToken(wordText);
         if (!clean) return null;
         const activeLesson = getLesson();
-        if (activeLesson) {
-            const found = (activeLesson.words || []).find(w => {
-                const wClean = w.de.toLowerCase().replace(/[.,!?;:()"'«»„“”–—\-]/g, '');
-                return wClean === clean || w.de.toLowerCase() === clean;
-            });
-            if (found) return { word: found, lesson: activeLesson, isActiveLesson: true };
+
+        // 1) Preferred lesson (e.g. from clicked data-lesson-id)
+        if (preferredLessonId) {
+            const pref = (book.lessons || []).find(l => l.id === preferredLessonId);
+            if (pref) {
+                const found = findWordInLesson(pref, clean, false);
+                if (found) return { word: found, lesson: pref, isActiveLesson: !!(activeLesson && pref.id === activeLesson.id) };
+            }
         }
-        for (const lesson of book.lessons) {
+        // 2) Active lesson exact match first, then plural/forms
+        if (activeLesson) {
+            const foundExact = findWordInLesson(activeLesson, clean, true);
+            if (foundExact) return { word: foundExact, lesson: activeLesson, isActiveLesson: true };
+            const foundRich = findWordInLesson(activeLesson, clean, false);
+            if (foundRich) return { word: foundRich, lesson: activeLesson, isActiveLesson: true };
+        }
+        // 3) Other lessons exact match first
+        for (const lesson of book.lessons || []) {
             if (activeLesson && lesson.id === activeLesson.id) continue;
-            const found = (lesson.words || []).find(w => {
-                const wClean = w.de.toLowerCase().replace(/[.,!?;:()"'«»„“”–—\-]/g, '');
-                return wClean === clean || w.de.toLowerCase() === clean;
-            });
+            if (preferredLessonId && lesson.id === preferredLessonId) continue;
+            const found = findWordInLesson(lesson, clean, true);
+            if (found) return { word: found, lesson, isActiveLesson: false };
+        }
+        // 4) Other lessons plural/forms match
+        for (const lesson of book.lessons || []) {
+            if (activeLesson && lesson.id === activeLesson.id) continue;
+            if (preferredLessonId && lesson.id === preferredLessonId) continue;
+            const found = findWordInLesson(lesson, clean, false);
             if (found) return { word: found, lesson, isActiveLesson: false };
         }
         return null;
@@ -3790,7 +4628,7 @@
 
     function highlightClickableWords(sentenceDe) {
         if (!sentenceDe) return '';
-        const parts = sentenceDe.split(/(\s+|[.,!?;:()"'«»„“”\[\]{}–—\-]+)/);
+        const parts = String(sentenceDe).split(/(\s+|[.,!?;:()"'«»„“”\[\]{}–—\-]+)/);
         return parts.map(part => {
             if (!part) return '';
             if (/^\s+$/.test(part)) return part;
@@ -3799,80 +4637,146 @@
             if (result) {
                 const w = result.word;
                 const lessonLabel = result.isActiveLesson ? '📖 این درس' : `📚 ${esc(result.lesson.title)}`;
-                return `<span class="clickable-word" data-click-word="${esc(w.de)}" data-word-id="${esc(w.id)}" data-lesson-id="${esc(result.lesson.id)}" data-is-active="${result.isActiveLesson}" title="${esc(w.fa)} — ${lessonLabel}">${esc(part)}</span>`;
+                return `<span class="clickable-word ${result.isActiveLesson ? 'is-lesson-word' : 'is-other-lesson-word'}" role="button" tabindex="0" data-click-word="${esc(w.de)}" data-word-id="${esc(w.id)}" data-lesson-id="${esc(result.lesson.id)}" data-is-active="${result.isActiveLesson}" title="${esc(w.fa)} — ${lessonLabel}">${esc(part)}</span>`;
             }
             return esc(part);
         }).join('');
     }
 
     function wireClickableWords(container) {
+        if (!container || !container.querySelectorAll) return;
         container.querySelectorAll('.clickable-word').forEach(el => {
             if (el._wired) return;
             el._wired = true;
             el.addEventListener('click', e => {
                 e.stopPropagation();
                 e.preventDefault();
-                showWordTooltip(el.dataset.clickWord, el.dataset.lessonId, el.dataset.isActive === 'true');
+                showWordTooltip(el.dataset.clickWord, el.dataset.lessonId, el.dataset.isActive === 'true', el.dataset.wordId);
+            });
+            el.addEventListener('keydown', e => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    showWordTooltip(el.dataset.clickWord, el.dataset.lessonId, el.dataset.isActive === 'true', el.dataset.wordId);
+                }
             });
         });
     }
 
-    function showWordTooltip(wordText, lessonId, isActive) {
-        const result = findWordAnywhere(wordText);
+    function closeWordTooltip() {
+        const modal = document.getElementById('wordTooltipModal');
+        if (modal) modal.classList.remove('active');
+        syncBodyScrollLock();
+    }
+
+    function findWordResultForTooltip(wordText, lessonId, wordId) {
+        const book = getBook();
+        const activeLesson = getLesson();
+        if (book && wordId) {
+            if (lessonId) {
+                const l = (book.lessons || []).find(x => x.id === lessonId);
+                const w = l && (l.words || []).find(x => x.id === wordId);
+                if (w) return { word: w, lesson: l, isActiveLesson: !!(activeLesson && l.id === activeLesson.id) };
+            }
+            for (const l of book.lessons || []) {
+                const w = (l.words || []).find(x => x.id === wordId);
+                if (w) return { word: w, lesson: l, isActiveLesson: !!(activeLesson && l.id === activeLesson.id) };
+            }
+        }
+        return findWordAnywhere(wordText, lessonId);
+    }
+
+    function showWordTooltip(wordText, lessonId, isActive, wordId) {
+        const result = findWordResultForTooltip(wordText, lessonId, wordId);
         if (!result) { toast('این کلمه در کتاب پیدا نشد', 'warning'); return; }
         const w = result.word;
         const modal = document.getElementById('wordTooltipModal');
         const content = document.getElementById('wordTooltipContent');
+        if (!modal || !content) return;
         const lesson = result.lesson;
         const locationLabel = result.isActiveLesson ? '📖 این درس' : `📚 ${esc(lesson.title)}`;
-        const hasEx = w.ex && w.ex.trim();
         const wordFull = getFullGermanWord(w);
+        const st = normalizeStatus(w);
+        const statusMap = {
+            good: { label: '✅ بلدم', cls: 'good' },
+            learning: { label: '🟡 در حال یادگیری', cls: 'learning' },
+            bad: { label: '🔴 نیاز به مرور', cls: 'bad' },
+            new: { label: '🆕 جدید', cls: 'new' }
+        };
+        const stInfo = statusMap[st] || statusMap.new;
+        const boxNum = (w.srs && w.srs.box) ? w.srs.box : 1;
+        const cardExamples = (typeof buildExamplesForCard === 'function' ? buildExamplesForCard(w) : []).slice(0, 2);
+        if (!cardExamples.length && w.ex && w.ex.trim()) {
+            cardExamples.push({ de: w.ex, fa: w.exMean || '', audio: w.exAudio || '' });
+        }
+
+        const renderTooltipMarkState = () => {
+            const hBtn = document.getElementById('wtHeart');
+            const sBtn = document.getElementById('wtStar');
+            const fBtn = document.getElementById('wtFire');
+            if (hBtn) { hBtn.classList.toggle('active-heart', !!w.heart); hBtn.innerHTML = w.heart ? '❤️' : '🤍'; }
+            if (sBtn) { sBtn.classList.toggle('active-star', !!w.star); sBtn.innerHTML = w.star ? '⭐' : '☆'; }
+            if (fBtn) { fBtn.classList.toggle('active-fire', !!w.fire); fBtn.innerHTML = '🔥'; }
+        };
+
+        const fCount = getFolderCountForItem({ type: 'word', refId: w.id, de: wordFull });
+
         content.innerHTML = `
-    <button class="wt-close" id="wtClose">✕</button>
+    <button type="button" class="wt-close" id="wtClose" aria-label="بستن">✕</button>
     <div class="wt-header">
-      ${w.art && w.art !== '–' ? `<span class="wt-art ${articleClass(w.art)}">${esc(w.art)}</span>` : ''}
+      ${w.art && w.art !== '–' ? `<span class="wt-art-badge ${articleClass(w.art)}">${esc(w.art)}</span>` : ''}
       <span class="wt-word">${esc(w.de)}</span>
       ${germanSpeakBtn(wordFull, { size: 'md', title: 'پخش تلفظ آلمانی' })}
-      ${w.plural && w.plural !== '–' ? `<span class="wt-plural">جمع: ${esc(w.plural)}${germanSpeakBtn(w.plural, { size: 'sm', title: 'پخش جمع' })}</span>` : ''}
     </div>
+    ${w.plural && w.plural !== '–' ? `<div class="wt-plural-row"><span class="wt-plural">جمع: <strong>${esc(w.plural)}</strong> ${germanSpeakBtn(w.plural, { size: 'sm', title: 'پخش جمع' })}</span></div>` : ''}
     <div class="wt-fa">${esc(w.fa)}</div>
-    <div class="wt-location">${locationLabel}</div>
-    ${hasEx ? `<div class="wt-example">
-      ${renderSentenceWithAudio(w.ex, w.exMean || '', w.exAudio || '', { className: 'tooltip-example', showMarks: false })}
+    <div class="wt-meta-row">
+      <span class="wt-location">${locationLabel}</span>
+      <span class="wt-srs-chip status-${stInfo.cls}">${stInfo.label} · جعبه ${boxNum}</span>
+    </div>
+    ${cardExamples.length ? `<div class="wt-examples">
+      ${cardExamples.map(ex => `<div class="wt-example">${renderSentenceWithAudio(ex.de, ex.fa || '', ex.audio || '', { className: 'tooltip-example', showMarks: false, itemType: 'example', sourceLabel: 'مثال لغت: ' + wordFull, lessonId: lesson.id, lessonTitle: lesson.title })}</div>`).join('')}
     </div>` : ''}
     <div class="wt-actions">
-      <button class="btn btn-sm btn-primary" id="wtSpeak">🔊 تلفظ</button>
-      <button class="btn btn-sm ${w.heart ? 'btn-heart' : ''}" id="wtHeart" style="${w.heart ? 'background:var(--heart-color);color:#fff;' : ''}">${w.heart ? '❤️' : '🤍'}</button>
-      <button class="btn btn-sm ${w.star ? 'btn-star' : ''}" id="wtStar" style="${w.star ? 'background:var(--warning);color:#000;' : ''}">${w.star ? '⭐' : '☆'}</button>
-      <button class="btn btn-sm ${w.fire ? 'btn-fire' : ''}" id="wtFire" style="${w.fire ? 'background:var(--fire-color);color:#fff;' : ''}">🔥</button>
-      <button class="btn btn-sm" id="wtOpenFull" style="background:var(--info);color:#fff;">📖 کامل</button>
+      <button type="button" class="btn btn-sm btn-primary" id="wtSpeak">🔊 تلفظ</button>
+      <button type="button" class="btn btn-sm wt-mark-btn ${w.heart ? 'active-heart' : ''}" id="wtHeart" title="موردعلاقه">${w.heart ? '❤️' : '🤍'}</button>
+      <button type="button" class="btn btn-sm wt-mark-btn ${w.star ? 'active-star' : ''}" id="wtStar" title="مهم">${w.star ? '⭐' : '☆'}</button>
+      <button type="button" class="btn btn-sm wt-mark-btn ${w.fire ? 'active-fire' : ''}" id="wtFire" title="خیلی مهم">🔥</button>
+      <button type="button" class="btn btn-sm wt-folder-btn ${fCount > 0 ? 'has-saved' : ''}" id="wtFolder">${bookmarkIconSvg(fCount > 0, 15)} ذخیره${fCount > 0 ? ` (${fCount})` : ''}</button>
+      <button type="button" class="btn btn-sm wt-open-full-btn" id="wtOpenFull">📖 کارت کامل</button>
     </div>
   `;
         modal.classList.add('active');
         document.body.classList.add('locked');
-        document.getElementById('wtClose').addEventListener('click', () => {
-            modal.classList.remove('active');
-            document.body.classList.remove('locked');
-        });
-        document.getElementById('wtSpeak').addEventListener('click', () => speakTTS(wordFull));
-        document.getElementById('wtHeart').addEventListener('click', () => {
+
+        document.getElementById('wtClose')?.addEventListener('click', closeWordTooltip);
+        document.getElementById('wtSpeak')?.addEventListener('click', () => speakTTS(wordFull));
+        document.getElementById('wtHeart')?.addEventListener('click', () => {
             toggleHeart(w.id);
-            modal.classList.remove('active');
-            document.body.classList.remove('locked');
+            renderTooltipMarkState();
         });
-        document.getElementById('wtStar').addEventListener('click', () => {
+        document.getElementById('wtStar')?.addEventListener('click', () => {
             toggleStar(w.id);
-            modal.classList.remove('active');
-            document.body.classList.remove('locked');
+            renderTooltipMarkState();
         });
-        document.getElementById('wtFire').addEventListener('click', () => {
+        document.getElementById('wtFire')?.addEventListener('click', () => {
             toggleFire(w.id);
-            modal.classList.remove('active');
-            document.body.classList.remove('locked');
+            renderTooltipMarkState();
         });
-        document.getElementById('wtOpenFull').addEventListener('click', () => {
-            modal.classList.remove('active');
-            document.body.classList.remove('locked');
+        document.getElementById('wtFolder')?.addEventListener('click', () => {
+            openSaveSheetForWord(w, () => {
+                renderWordTable();
+                renderCards();
+                const updatedCount = getFolderCountForItem({ type: 'word', refId: w.id, de: wordFull });
+                const fb = document.getElementById('wtFolder');
+                if (fb) {
+                    fb.classList.toggle('has-saved', updatedCount > 0);
+                    fb.innerHTML = `${bookmarkIconSvg(updatedCount > 0, 15)} ذخیره${updatedCount > 0 ? ` (${updatedCount})` : ''}`;
+                }
+            });
+        });
+        document.getElementById('wtOpenFull')?.addEventListener('click', () => {
+            closeWordTooltip();
             if (!result.isActiveLesson) {
                 if (practice.active) exitPractice();
                 state.activeLessonId = lesson.id;
@@ -3880,14 +4784,18 @@
                 renderAll();
                 populateLessonTargets();
             }
-            setTimeout(() => openWordView(w.id), 200);
+            setTimeout(() => openWordView(w.id), 180);
         });
         wireSentenceAudio(content);
         wireClickableWords(content);
         wireGermanSpeakButtons(content);
-        modal.addEventListener('click', e => {
-            if (e.target === modal) { modal.classList.remove('active'); document.body.classList.remove('locked'); }
-        }, { once: true });
+
+        if (!modal._backdropWired) {
+            modal._backdropWired = true;
+            modal.addEventListener('click', e => {
+                if (e.target === modal) closeWordTooltip();
+            });
+        }
     }
 
     // ═══════════════════════════════════════════════════════════════════
@@ -3953,6 +4861,66 @@
     // ═══════════════════════════════════════════════════════════════════
     // OPEN WORD VIEW
     // ═══════════════════════════════════════════════════════════════════
+    function extractAllWordMeanings(word) {
+        const list = [];
+        const seen = new Set();
+        const pushMeaning = raw => {
+            const s = String(raw || '').trim();
+            if (!s) return;
+            const key = s.toLowerCase().replace(/\s+/g, ' ');
+            if (seen.has(key)) return;
+            seen.add(key);
+            list.push(s);
+        };
+        const splitPreservingParens = text => {
+            const out = [];
+            let buf = '';
+            let depth = 0;
+            for (const ch of String(text || '')) {
+                if (ch === '(' || ch === '（') { depth++; buf += ch; }
+                else if (ch === ')' || ch === '）') { depth = Math.max(0, depth - 1); buf += ch; }
+                else if (depth === 0 && (ch === '،' || ch === '؛' || ch === ';' || ch === '/' || ch === '\n')) {
+                    if (buf.trim()) out.push(buf.trim());
+                    buf = '';
+                } else {
+                    buf += ch;
+                }
+            }
+            if (buf.trim()) out.push(buf.trim());
+            return out;
+        };
+        if (word && word.fa) {
+            splitPreservingParens(word.fa).forEach(pushMeaning);
+        }
+        ['meanings', 'altMeanings', 'otherMeanings', 'faAll', 'definitions'].forEach(field => {
+            const val = word && word[field];
+            if (Array.isArray(val)) {
+                val.forEach(item => {
+                    if (typeof item === 'string') splitPreservingParens(item).forEach(pushMeaning);
+                    else if (item && item.fa) pushMeaning(item.fa);
+                    else if (item && item.text) pushMeaning(item.text);
+                });
+            } else if (typeof val === 'string' && val.trim()) {
+                splitPreservingParens(val).forEach(pushMeaning);
+            }
+        });
+        return list;
+    }
+
+    function renderAllWordMeaningsHtml(word) {
+        const meanings = extractAllWordMeanings(word);
+        if (!meanings.length) {
+            return `<div class="word-view-fa">${formatBidiInline(word.fa || '–')}</div>`;
+        }
+        if (meanings.length === 1) {
+            return `<div class="word-view-fa">${formatBidiInline(meanings[0])}</div>`;
+        }
+        return `<div class="word-view-fa wv-all-meanings-box">
+          <div class="wv-meanings-label">همه معانی (${meanings.length})</div>
+          <div class="wv-meanings-chips">${meanings.map((m, i) => `<span class="wv-meaning-chip"><span class="wv-meaning-idx">${i + 1}</span>${formatBidiInline(m)}</span>`).join('')}</div>
+        </div>`;
+    }
+
     function openWordView(wordId) {
         const word = getWords().find(w => w.id === wordId);
         if (!word) { toast('کلمه پیدا نشد', 'error'); return; }
@@ -3984,7 +4952,7 @@
       ${word.plural && word.plural !== '–' ? `<span class="word-view-plural">جمع: ${esc(word.plural)}${germanSpeakBtn(word.plural, { size: 'sm', title: 'پخش جمع' })}</span>` : ''}
     </div>
     ${word.ipa ? `<div class="word-view-ipa">🔊 ${esc(word.ipa)}</div>` : ''}
-    <div class="word-view-fa">${formatBidiInline(word.fa)}</div>
+    ${renderAllWordMeaningsHtml(word)}
     ${(word.difficulty || word.category || (Array.isArray(word.tags) && word.tags.length)) ? `
       <div class="wv-meta-row">
         ${word.difficulty ? `<span class="wv-meta-chip difficulty">سطح ${esc(word.difficulty)}</span>` : ''}
@@ -4001,6 +4969,7 @@
       <span class="btn btn-sm" style="background:var(--bg-3);cursor:default;">📦 جعبه ${srs.box}</span>
     </div>
     <div class="word-view-media-row">
+      <button class="btn btn-sm wv-save-btn" id="wvFolder" style="background:var(--primary,#6366f1);color:#fff;display:inline-flex;align-items:center;gap:5px;">${(() => { const fc = getFolderCountForItem({ type: 'word', refId: word.id, de: wordFull }); return `${bookmarkIconSvg(fc > 0, 15)} ذخیره (${fc})`; })()}</button>
       <button class="btn btn-sm" id="wvAddVideo" style="background:var(--info);color:#fff;">🎬 ویدیو (${(word.videos || []).length})</button>
       <button class="btn btn-sm" id="wvAddAudio" style="background:var(--purple);color:#fff;">🎙 آدیو (${(word.audios || []).length})</button>
     </div>
@@ -4018,7 +4987,7 @@
                         : '';
                 return `<div class="extra-example-item ${ex.source === 'main' ? 'main-example' : ''}">
             ${sourceBadge}
-            ${renderSentenceWithAudio(ex.de, ex.fa, ex.audio, { className: 'wv-example', showMarks: false })}
+            ${renderSentenceWithAudio(ex.de, ex.fa, ex.audio, { className: 'wv-example', showMarks: false, itemType: 'example', sourceLabel: 'مثال لغت: ' + wordFull })}
           </div>`;
             }).join('')}
       </div>
@@ -4070,7 +5039,7 @@
                 const typeLabel = ex.type ? (ctxLabels[ex.type] || ex.type) : '';
                 return `<div class="extra-example-item">
             ${typeLabel ? `<div class="context-type">${esc(typeLabel)}</div>` : ''}
-            ${renderSentenceWithAudio(ex.de || '', ex.fa || '', ex.audio || '', { className: 'wv-example', showMarks: false })}
+            ${renderSentenceWithAudio(ex.de || '', ex.fa || '', ex.audio || '', { className: 'wv-example', showMarks: false, itemType: 'example', sourceLabel: 'بافت لغت: ' + wordFull })}
           </div>`;
             }).join('')}
       </div>
@@ -4132,6 +5101,15 @@
             toggleFire(word.id);
             modal.classList.remove('active');
             document.body.classList.remove('locked');
+        });
+        document.getElementById('wvFolder')?.addEventListener('click', () => {
+            openSaveSheetForWord(word, () => {
+                const btn = document.getElementById('wvFolder');
+                const fc = getFolderCountForItem({ type: 'word', refId: word.id, de: wordFull });
+                if (btn) btn.innerHTML = `${bookmarkIconSvg(fc > 0, 15)} ذخیره (${fc})`;
+                renderWordTable();
+                renderCards();
+            });
         });
         document.getElementById('wvAddVideo')?.addEventListener('click', () => {
             modal.classList.remove('active');
@@ -4690,7 +5668,7 @@
                     return;
                 }
                 html += `<div class="story-sentence letter-line">`;
-                html += renderSentenceWithAudio(sent.de, sent.fa, sent.audio || '', { className: 'reader-sentence', showMarks: false });
+                html += renderSentenceWithAudio(sent.de, sent.fa, sent.audio || '', { className: 'reader-sentence', showMarks: false, itemType: 'sentence', sourceLabel: (data.typeLabel || 'نامه') + ': ' + (data.title || '') });
                 html += `</div>`;
             });
         } else if (data.isDialogue) {
@@ -4698,7 +5676,7 @@
                 const speakerClass = sent.speaker === 'A' ? 'speaker-a' : 'speaker-b';
                 html += `<div class="dialogue-line ${speakerClass}">`;
                 if (sent.speaker) html += `<span class="dialogue-speaker">${esc(sent.speaker)}</span>`;
-                html += renderSentenceWithAudio(sent.de, sent.fa, sent.audio || '', { className: 'dialogue-sentence', sentenceObj: sent });
+                html += renderSentenceWithAudio(sent.de, sent.fa, sent.audio || '', { className: 'dialogue-sentence', sentenceObj: sent, itemType: 'sentence', sourceLabel: 'دیالوگ: ' + (data.title || '') });
                 html += `</div>`;
             });
         } else if (data.isChat) {
@@ -4706,14 +5684,14 @@
                 const who = sent.sender || sent.speaker || '';
                 html += `<div class="chat-bubble-line">`;
                 if (who) html += `<div class="story-speaker-label">${esc(who)}</div>`;
-                html += renderSentenceWithAudio(sent.de, sent.fa, sent.audio || '', { className: 'dialogue-sentence', sentenceObj: sent });
+                html += renderSentenceWithAudio(sent.de, sent.fa, sent.audio || '', { className: 'dialogue-sentence', sentenceObj: sent, itemType: 'sentence', sourceLabel: 'چت: ' + (data.title || '') });
                 html += `</div>`;
             });
         } else {
             data.sentences.forEach((sent, i) => {
                 html += `<div class="story-sentence">`;
                 html += `<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;"><span style="font-size:11px;color:var(--muted);">${i + 1}</span>${sent.speaker ? `<span class="story-speaker-label" style="margin:0;">${esc(sent.speaker)}</span>` : ''}</div>`;
-                html += renderSentenceWithAudio(sent.de, sent.fa, sent.audio || '', { className: 'reader-sentence', sentenceObj: sent });
+                html += renderSentenceWithAudio(sent.de, sent.fa, sent.audio || '', { className: 'reader-sentence', sentenceObj: sent, itemType: 'sentence', sourceLabel: 'داستان: ' + (data.title || '') });
                 html += `</div>`;
             });
         }
@@ -6182,6 +7160,7 @@
         { key: 'verbs', icon: '⚡', label: 'افعال' },
         { key: 'stories', icon: '📖', label: 'داستان‌ها' },
         { key: 'favorites', icon: '❤️', label: 'علاقه‌مندی' },
+        { key: 'folders', icon: '🔖', label: 'ذخیره‌شده‌ها' },
         { key: 'videos', icon: '🎬', label: 'ویدیوها' },
         { key: 'audios', icon: '🎙', label: 'آدیوها' },
         { key: 'audio-manage', icon: '🛠️', label: 'مدیریت آدیوها' },
@@ -7364,7 +8343,7 @@
         });
         container.querySelectorAll('[data-fav-open]').forEach(el => {
             el.addEventListener('click', e => {
-                if (e.target.closest('button')) return;
+                if (e.target.closest('button') || e.target.closest('.clickable-word')) return;
                 const idx = parseInt(el.dataset.favOpen, 10);
                 const item = items[idx];
                 if (!item) return;
@@ -7375,7 +8354,7 @@
                     }
                     openWordView(item.data.id);
                 } else if (item.type === 'sentence') {
-                    toast('📖 ' + (item.data.de || ''), 'info');
+                    openGrammarExplainModal(item.data.de || '', item.data.fa || '');
                 } else if (item.type === 'video') {
                     if (state.activeLessonId !== item.lesson.id) { state.activeLessonId = item.lesson.id; save(); }
                     switchTab('videos');
@@ -7387,6 +8366,7 @@
                 }
             });
         });
+        wireClickableWords(container);
     }
 
     function renderFavItem(item, idx) {
@@ -7395,7 +8375,7 @@
             return `<div class="fav-item fav-word" data-fav-open="${idx}">
         <div class="fav-item-type">📝</div>
         <div class="fav-item-content">
-          <div class="fav-item-title">${esc(getFullGermanWord(w))}</div>
+          <div class="fav-item-title">${highlightClickableWords(getFullGermanWord(w))}</div>
           <div class="fav-item-sub">${esc(w.fa)}</div>
           <div class="fav-item-meta">📚 ${esc(item.lesson.title)}</div>
         </div>
@@ -7407,7 +8387,7 @@
             return `<div class="fav-item fav-sentence" data-fav-open="${idx}">
         <div class="fav-item-type">💬</div>
         <div class="fav-item-content">
-          <div class="fav-item-title sentence-de">${esc(s.de || '')}</div>
+          <div class="fav-item-title sentence-de">${highlightClickableWords(s.de || '')}</div>
           ${s.fa ? `<div class="fav-item-sub">${esc(s.fa)}</div>` : ''}
           <div class="fav-item-meta">${esc(item.source)} • 📚 ${esc(item.lesson.title)}</div>
         </div>
@@ -8204,11 +9184,17 @@
         if (name === 'cards') renderCards();
         if (name === 'quiz') { renderQuizHome(); updateAutoPlayQuizUI(); }
         if (name === 'favorites') renderFavoritesTab();
+        if (name === 'folders') renderFoldersTab();
         if (name === 'videos') switchVideoSubTab(currentVideoSubTab || 'home');
         if (name === 'audios') switchAudioSubTab(currentAudioSubTab || 'home');
         if (name === 'playlists') renderPlaylistsHome();
         if (name === 'json' || name === 'manage' || name === 'manage-story') populateLessonTargets();
         if (name === 'admin') renderAdminPanel();
+        if (name !== 'list' && name !== 'cards' && !(name === 'folders' && vspState.source === 'folder')) {
+            if (vspState.active) stopVocabSeqPlayer();
+        }
+        requestAnimationFrame(() => updateVocabPlayerVisibility());
+        setTimeout(() => updateVocabPlayerVisibility(), 80);
     }
 
     // ═══════════════════════════════════════════════════════════════════
@@ -8228,6 +9214,8 @@
         if (verbsTab && !verbsTab.classList.contains('hidden')) renderVerbsTab();
         const favTab = document.getElementById('tab-favorites');
         if (favTab && !favTab.classList.contains('hidden')) renderFavoritesTab();
+        const cfTab = document.getElementById('tab-folders');
+        if (cfTab && !cfTab.classList.contains('hidden')) renderFoldersTab();
         const vidTab = document.getElementById('tab-videos');
         if (vidTab && !vidTab.classList.contains('hidden')) renderVideosHome();
         const audTab = document.getElementById('tab-audios');
@@ -8240,6 +9228,7 @@
         updateAppTitle();
         updateReviewBanner();
         updateDirectionLabel();
+        requestAnimationFrame(() => updateVocabPlayerVisibility());
     }
 
     // ═══════════════════════════════════════════════════════════════════
@@ -8301,8 +9290,25 @@
         document.querySelectorAll('.tab').forEach(t => {
             t.addEventListener('click', () => switchTab(t.dataset.tab));
         });
-        document.getElementById('themeToggleLibrary')?.addEventListener('click', toggleTheme);
-        document.getElementById('themeToggleMain')?.addEventListener('click', toggleTheme);
+        document.getElementById('settingsBtnLibrary')?.addEventListener('click', openSettingsModal);
+        document.getElementById('settingsBtnMain')?.addEventListener('click', openSettingsModal);
+        document.getElementById('settingsModalClose')?.addEventListener('click', closeSettingsModal);
+        document.getElementById('modalSettings')?.addEventListener('click', e => {
+            if (e.target === e.currentTarget) closeSettingsModal();
+        });
+        document.querySelectorAll('[data-set-theme]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const next = btn.dataset.setTheme === 'light' ? 'light' : 'dark';
+                if (currentTheme !== next) {
+                    applyTheme(next);
+                    toast(next === 'light' ? '☀️ تم روشن فعال شد' : '🌙 تم تاریک فعال شد', 'success');
+                }
+            });
+        });
+        document.getElementById('settingsFabToggle')?.addEventListener('change', e => {
+            applyFabEnabled(!!e.target.checked);
+            toast(e.target.checked ? 'دکمه شناور فعال شد' : 'دکمه شناور غیرفعال شد', 'success');
+        });
 
         // lesson select
         document.getElementById('lessonSelect')?.addEventListener('change', e => {
@@ -8963,6 +9969,19 @@
                 }
             }
         });
+        bindCustomFoldersEvents();
+        bindVocabSeqPlayerEvents();
+        // Global delegated fallback so any dashed lesson word anywhere opens its word card popup
+        if (!window._globalClickableWordBound) {
+            window._globalClickableWordBound = true;
+            document.addEventListener('click', e => {
+                const el = e.target && e.target.closest ? e.target.closest('.clickable-word') : null;
+                if (!el || el._wired) return;
+                e.stopPropagation();
+                e.preventDefault();
+                showWordTooltip(el.dataset.clickWord, el.dataset.lessonId, el.dataset.isActive === 'true', el.dataset.wordId);
+            });
+        }
     }
 
     // ═══════════════════════════════════════════════════════════════════
@@ -8971,6 +9990,7 @@
     function init() {
         hoistModals();
         applyTheme(currentTheme);
+        applyFabEnabled(fabEnabled);
         state = load();
         // این سه مسیر اصلی نباید به‌خاطر تنظیمات قدیمی منوی شناور پنهان بمانند.
         const previousHiddenFabItems = fabHiddenItems.length;
@@ -9262,13 +10282,1037 @@
     if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => {
             navigator.serviceWorker.register('./service-worker.js')
+                .then(reg => { try { reg.update(); } catch (e) { } })
                 .catch(err => console.warn('Service worker registration failed:', err));
         });
+    }
+
+    // ═══════════════════════════════════════════════════════════════════
+    // CUSTOM FOLDERS & UNIVERSAL SAVE SHEET
+    // ═══════════════════════════════════════════════════════════════════
+    const CF_EMOJIS = ['🔖', '⭐', '🔥', '💬', '✈️', '🍽️', '🏥', '💼', '🏠', '🎓', '🛒', '🎧', '❤️', '📌', '🧠', '🎯'];
+    const CF_COLORS = ['#6366f1', '#ec4899', '#f59e0b', '#10b981', '#0ea5e9', '#8b5cf6', '#f97316', '#ef4444'];
+
+    let cfSelectedFolderId = null;
+    let cfDetailTypeFilter = 'all';
+    let cfEditingFolderId = null;
+    let cfModalEmoji = '🔖';
+    let cfModalColor = '#6366f1';
+    let cfSaveCtx = null;
+
+    function normItemText(str) {
+        return String(str || '').trim().replace(/\s+/g, ' ').toLowerCase();
+    }
+
+    function itemsMatch(a, b) {
+        if (!a || !b) return false;
+        if (a.type !== b.type) return false;
+        if (a.refId && b.refId) return a.refId === b.refId;
+        return normItemText(a.de) === normItemText(b.de);
+    }
+
+    function getFoldersContainingItem(item) {
+        if (!item || (!item.de && !item.refId)) return [];
+        return getCustomFolders().filter(f => Array.isArray(f.items) && f.items.some(it => itemsMatch(it, item)));
+    }
+
+    function getFolderCountForItem(item) {
+        return getFoldersContainingItem(item).length;
+    }
+
+    function openSaveSheetForWord(w, onChange) {
+        if (!w) return;
+        const lessonNow = getLesson();
+        const wordFull = getFullGermanWord(w);
+        openSaveSheet({
+            type: 'word',
+            refId: w.id,
+            bookId: state.activeBookId || '',
+            lessonId: lessonNow ? lessonNow.id : '',
+            lessonTitle: lessonNow ? lessonNow.title : '',
+            source: 'لغت' + (lessonNow ? ' · ' + lessonNow.title : ''),
+            de: wordFull,
+            fa: w.fa || '',
+            art: w.art || '',
+            plural: w.plural || '',
+            audio: w.audio || '',
+            ex: w.ex || '',
+            exMean: w.exMean || ''
+        }, {
+            wordObj: w,
+            showMarks: true,
+            showGrammar: false,
+            onChange
+        });
+    }
+
+    function toggleItemInCustomFolder(folderId, item) {
+        const folder = getCustomFolder(folderId);
+        if (!folder) return false;
+        if (!Array.isArray(folder.items)) folder.items = [];
+        const idx = folder.items.findIndex(it => itemsMatch(it, item));
+        let added = false;
+        if (idx >= 0) {
+            folder.items.splice(idx, 1);
+        } else {
+            folder.items.unshift({
+                id: 'fi-' + uid(),
+                type: item.type || 'sentence',
+                refId: item.refId || '',
+                bookId: item.bookId || state.activeBookId || '',
+                lessonId: item.lessonId || '',
+                lessonTitle: item.lessonTitle || '',
+                source: item.source || '',
+                de: item.de || '',
+                fa: item.fa || '',
+                art: item.art || '',
+                plural: item.plural || '',
+                audio: item.audio || '',
+                ex: item.ex || '',
+                exMean: item.exMean || '',
+                note: '',
+                addedAt: Date.now()
+            });
+            added = true;
+        }
+        save();
+        return added;
+    }
+
+    function renderSaveSheetMarks() {
+        const sec = document.getElementById('cfSaveMarksSection');
+        if (!sec || !cfSaveCtx) return;
+        const target = cfSaveCtx.sentenceObj || cfSaveCtx.wordObj;
+        if (!cfSaveCtx.showMarks || !target) {
+            sec.classList.add('hidden');
+            return;
+        }
+        sec.classList.remove('hidden');
+        const hb = document.getElementById('cfMarkHeart');
+        const sb = document.getElementById('cfMarkStar');
+        const fb = document.getElementById('cfMarkFire');
+        if (hb) {
+            hb.classList.toggle('active-heart', !!target.heart);
+            hb.textContent = (target.heart ? '❤️' : '🤍') + ' موردعلاقه';
+        }
+        if (sb) {
+            sb.classList.toggle('active-star', !!target.star);
+            sb.textContent = (target.star ? '⭐' : '☆') + ' مهم';
+        }
+        if (fb) {
+            fb.classList.toggle('active-fire', !!target.fire);
+            fb.textContent = '🔥 خیلی مهم';
+        }
+    }
+
+    function renderSaveSheetFolders() {
+        const list = document.getElementById('cfSaveFoldersList');
+        if (!list || !cfSaveCtx) return;
+        const folders = getCustomFolders();
+        if (!folders.length) {
+            list.innerHTML = `<div class="empty" style="padding:14px 10px;font-size:12px;">هنوز مجموعه‌ای نساختی — همین پایین یکی بساز تا فوری ذخیره بشه 👇</div>`;
+            return;
+        }
+        list.innerHTML = folders.map(f => {
+            const checked = Array.isArray(f.items) && f.items.some(it => itemsMatch(it, cfSaveCtx.item));
+            const color = safeCoverColor(f.color);
+            const count = Array.isArray(f.items) ? f.items.length : 0;
+            return `<div class="cf-picker-row ${checked ? 'checked' : ''}" data-pick-folder="${esc(f.id)}" style="--cf-color:${color};">
+              <div class="cf-picker-row-info">
+                <span style="font-size:17px;">${esc(f.emoji || '🔖')}</span>
+                <span class="cf-picker-name">${esc(f.name)}</span>
+              </div>
+              <span class="cf-picker-count">${count} مورد</span>
+              <span class="cf-picker-check">✓</span>
+            </div>`;
+        }).join('');
+        list.querySelectorAll('[data-pick-folder]').forEach(row => {
+            row.addEventListener('click', () => {
+                const fid = row.dataset.pickFolder;
+                const added = toggleItemInCustomFolder(fid, cfSaveCtx.item);
+                const folder = getCustomFolder(fid);
+                toast(added ? `🔖 در «${folder?.name || 'مجموعه'}» ذخیره شد` : `از «${folder?.name || 'مجموعه'}» حذف شد`, added ? 'success' : 'warning');
+                renderSaveSheetFolders();
+                if (typeof cfSaveCtx.onChange === 'function') cfSaveCtx.onChange();
+                const cfTab = document.getElementById('tab-folders');
+                if (cfTab && !cfTab.classList.contains('hidden')) renderFoldersTab();
+            });
+        });
+    }
+
+    function openSaveSheet(item, opts) {
+        opts = opts || {};
+        cfSaveCtx = {
+            item,
+            sentenceObj: opts.sentenceObj || null,
+            wordObj: opts.wordObj || null,
+            showGrammar: !!opts.showGrammar,
+            showMarks: !!opts.showMarks,
+            onChange: opts.onChange || null
+        };
+        const modal = document.getElementById('modalSaveSheet');
+        if (!modal) return;
+        const typeLabel = item.type === 'word' ? 'لغت' : item.type === 'example' ? 'مثال' : 'جمله';
+        document.getElementById('cfSaveSheetTitle').textContent = `🔖 ذخیره و دسته‌بندی ${typeLabel}`;
+        document.getElementById('cfSavePreview').innerHTML = `
+          <div class="cf-preview-de">${esc(item.de || '')}</div>
+          ${item.fa ? `<div class="cf-preview-fa">${esc(item.fa)}</div>` : ''}
+          ${item.source ? `<div class="cf-preview-src">📍 ${esc(item.source)}</div>` : ''}
+        `;
+
+        const quickEl = document.getElementById('cfSaveQuickActions');
+        let quickHtml = `<button type="button" class="btn btn-sm" id="cfQuickSpeak">🔊 تلفظ</button>`;
+        quickHtml += `<button type="button" class="btn btn-sm" id="cfQuickCopy">📋 کپی</button>`;
+        if (cfSaveCtx.showGrammar) {
+            quickHtml += `<button type="button" class="btn btn-sm btn-primary" id="cfQuickGrammar">📖 گرامر جمله</button>`;
+        }
+        quickEl.innerHTML = quickHtml;
+        document.getElementById('cfQuickSpeak')?.addEventListener('click', () => speak(item.de, item.audio));
+        document.getElementById('cfQuickCopy')?.addEventListener('click', () => {
+            const txt = item.fa ? `${item.de}\n${item.fa}` : item.de;
+            navigator.clipboard?.writeText(txt).then(() => toast('📋 کپی شد', 'success')).catch(() => toast('کپی ناموفق بود', 'warning'));
+        });
+        document.getElementById('cfQuickGrammar')?.addEventListener('click', () => {
+            closeSaveSheet();
+            openGrammarExplainModal(item.de, item.fa || '');
+        });
+
+        const nameInput = document.getElementById('cfQuickFolderName');
+        if (nameInput) nameInput.value = '';
+
+        renderSaveSheetMarks();
+        renderSaveSheetFolders();
+        modal.classList.add('active');
+        document.body.classList.add('locked');
+    }
+
+    function closeSaveSheet() {
+        const modal = document.getElementById('modalSaveSheet');
+        if (modal) modal.classList.remove('active');
+        if (!document.querySelector('.modal-overlay.active, .story-reader-modal.active, .word-view-modal.active, .word-edit-modal.active, .word-tooltip-modal.active')) {
+            document.body.classList.remove('locked');
+        }
+        cfSaveCtx = null;
+    }
+
+    function openCustomFolderModal(folderId) {
+        cfEditingFolderId = folderId || null;
+        const folder = folderId ? getCustomFolder(folderId) : null;
+        document.getElementById('cfFolderModalTitle').textContent = folder ? '✏️ ویرایش مجموعه' : '🔖 مجموعه جدید';
+        document.getElementById('cfFolderNameInput').value = folder ? folder.name : '';
+        cfModalEmoji = folder ? (folder.emoji && folder.emoji !== '📁' ? folder.emoji : '🔖') : '🔖';
+        cfModalColor = folder ? safeCoverColor(folder.color) : '#6366f1';
+        document.getElementById('cfFolderColorInput').value = cfModalColor;
+
+        const emojiBox = document.getElementById('cfEmojiPicker');
+        emojiBox.innerHTML = CF_EMOJIS.map(em => `<button type="button" class="cf-emoji-btn ${em === cfModalEmoji ? 'active' : ''}" data-cf-emoji="${em}">${em}</button>`).join('');
+        emojiBox.querySelectorAll('[data-cf-emoji]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                cfModalEmoji = btn.dataset.cfEmoji;
+                emojiBox.querySelectorAll('.cf-emoji-btn').forEach(b => b.classList.toggle('active', b === btn));
+            });
+        });
+
+        const swatchBox = document.getElementById('cfColorSwatches');
+        swatchBox.innerHTML = CF_COLORS.map(c => `<button type="button" class="cf-swatch ${c.toLowerCase() === cfModalColor.toLowerCase() ? 'active' : ''}" data-cf-color="${c}" style="background:${c};" aria-label="${c}"></button>`).join('');
+        swatchBox.querySelectorAll('[data-cf-color]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                cfModalColor = btn.dataset.cfColor;
+                document.getElementById('cfFolderColorInput').value = cfModalColor;
+                swatchBox.querySelectorAll('.cf-swatch').forEach(b => b.classList.toggle('active', b === btn));
+            });
+        });
+
+        document.getElementById('modalCustomFolder').classList.add('active');
+        document.body.classList.add('locked');
+        setTimeout(() => document.getElementById('cfFolderNameInput')?.focus(), 40);
+    }
+
+    function closeCustomFolderModal() {
+        document.getElementById('modalCustomFolder')?.classList.remove('active');
+        if (!document.querySelector('.modal-overlay.active, .story-reader-modal.active, .word-view-modal.active, .word-edit-modal.active, .word-tooltip-modal.active')) {
+            document.body.classList.remove('locked');
+        }
+        cfEditingFolderId = null;
+    }
+
+    function saveCustomFolderFromModal() {
+        const name = (document.getElementById('cfFolderNameInput')?.value || '').trim();
+        if (!name) { toast('لطفاً نام مجموعه را وارد کنید', 'warning'); return; }
+        const color = safeCoverColor(document.getElementById('cfFolderColorInput')?.value || cfModalColor);
+        if (cfEditingFolderId) {
+            const f = getCustomFolder(cfEditingFolderId);
+            if (f) {
+                f.name = name;
+                f.emoji = cfModalEmoji;
+                f.color = color;
+            }
+            toast('✏️ مجموعه ویرایش شد', 'success');
+        } else {
+            getCustomFolders().unshift({
+                id: 'fld-' + uid(),
+                name,
+                emoji: cfModalEmoji,
+                color,
+                createdAt: Date.now(),
+                items: []
+            });
+            toast(`🔖 مجموعه «${name}» ساخته شد`, 'success');
+        }
+        save();
+        closeCustomFolderModal();
+        renderFoldersTab();
+    }
+
+    function renderFoldersTab() {
+        const homeView = document.getElementById('cfHomeView');
+        const detailView = document.getElementById('cfDetailView');
+        if (!homeView || !detailView) return;
+
+        if (cfSelectedFolderId && getCustomFolder(cfSelectedFolderId)) {
+            homeView.classList.add('hidden');
+            detailView.classList.remove('hidden');
+            renderCustomFolderDetail(cfSelectedFolderId);
+            return;
+        }
+        cfSelectedFolderId = null;
+        detailView.classList.add('hidden');
+        homeView.classList.remove('hidden');
+
+        const grid = document.getElementById('cfFoldersGrid');
+        if (!grid) return;
+        const search = (document.getElementById('cfSearchInput')?.value || '').trim().toLowerCase();
+        const typeFilter = document.getElementById('cfTypeFilter')?.value || 'all';
+        const folders = getCustomFolders().filter(f => {
+            if (typeFilter !== 'all') {
+                const hasType = (f.items || []).some(it => it.type === typeFilter);
+                if (!hasType) return false;
+            }
+            if (!search) return true;
+            if ((f.name || '').toLowerCase().includes(search)) return true;
+            return (f.items || []).some(it =>
+                (it.de || '').toLowerCase().includes(search) ||
+                (it.fa || '').toLowerCase().includes(search) ||
+                (it.source || '').toLowerCase().includes(search) ||
+                (it.note || '').toLowerCase().includes(search)
+            );
+        });
+
+        if (!folders.length) {
+            const total = getCustomFolders().length;
+            grid.innerHTML = `<div class="empty" style="grid-column:1/-1;">
+              ${total ? 'نتیجه‌ای با این فیلتر پیدا نشد.' : 'هنوز مجموعه‌ای نساختی! روی «➕ مجموعه جدید» بزن یا کنار هر لغت و جمله آیکون ذخیره را لمس کن.'}
+            </div>`;
+            return;
+        }
+
+        grid.innerHTML = folders.map(f => {
+            const items = Array.isArray(f.items) ? f.items : [];
+            const wCount = items.filter(x => x.type === 'word').length;
+            const sCount = items.filter(x => x.type === 'sentence' || x.type === 'example').length;
+            const color = safeCoverColor(f.color);
+            return `<div class="cf-folder-card" data-open-cf="${esc(f.id)}" style="--cf-color:${color};">
+              <div class="cf-folder-card-top">
+                <div class="cf-folder-icon-wrap">${f.emoji && f.emoji !== '📁' ? esc(f.emoji) : bookmarkIconSvg(true, 18)}</div>
+                <div class="cf-folder-actions">
+                  ${items.length ? `<button type="button" class="cf-icon-btn" data-play-cf="${esc(f.id)}" title="پخش پیوسته">▶</button>` : ''}
+                  <button type="button" class="cf-icon-btn" data-edit-cf="${esc(f.id)}" title="ویرایش">✏️</button>
+                  <button type="button" class="cf-icon-btn danger" data-del-cf="${esc(f.id)}" title="حذف">🗑</button>
+                </div>
+              </div>
+              <div class="cf-folder-name">${esc(f.name)}</div>
+              <div class="cf-folder-meta">
+                <span>${items.length} مورد</span>
+                ${wCount ? `<span>· ${wCount} لغت</span>` : ''}
+                ${sCount ? `<span>· ${sCount} جمله/مثال</span>` : ''}
+              </div>
+            </div>`;
+        }).join('');
+
+        grid.querySelectorAll('[data-open-cf]').forEach(card => {
+            card.addEventListener('click', e => {
+                if (e.target.closest('button')) return;
+                cfSelectedFolderId = card.dataset.openCf;
+                cfDetailTypeFilter = 'all';
+                renderFoldersTab();
+            });
+        });
+        grid.querySelectorAll('[data-play-cf]').forEach(btn => {
+            btn.addEventListener('click', e => {
+                e.stopPropagation();
+                startFolderSeqPlayback(btn.dataset.playCf);
+            });
+        });
+        grid.querySelectorAll('[data-edit-cf]').forEach(btn => {
+            btn.addEventListener('click', e => {
+                e.stopPropagation();
+                openCustomFolderModal(btn.dataset.editCf);
+            });
+        });
+        grid.querySelectorAll('[data-del-cf]').forEach(btn => {
+            btn.addEventListener('click', async e => {
+                e.stopPropagation();
+                const f = getCustomFolder(btn.dataset.delCf);
+                if (!f) return;
+                if (!(await appConfirm(`حذف مجموعه «${f.name}» و ${f.items?.length || 0} مورد داخل آن؟`))) return;
+                state.customFolders = getCustomFolders().filter(x => x.id !== f.id);
+                save();
+                renderFoldersTab();
+                toast('مجموعه حذف شد', 'success');
+            });
+        });
+    }
+
+    function renderCustomFolderDetail(folderId) {
+        const detailView = document.getElementById('cfDetailView');
+        const folder = getCustomFolder(folderId);
+        if (!detailView || !folder) return;
+        const allItems = Array.isArray(folder.items) ? folder.items : [];
+        const items = cfDetailTypeFilter === 'all' ? allItems : allItems.filter(it => it.type === cfDetailTypeFilter);
+        const typeNames = { word: '📝 لغت', sentence: '💬 جمله', example: '📌 مثال' };
+
+        let html = `
+          <div class="cf-detail-head">
+            <div class="cf-detail-title-wrap">
+              <button type="button" class="btn btn-sm" id="cfBackBtn">→ برگشت</button>
+              <span style="font-size:22px;display:inline-flex;align-items:center;">${folder.emoji && folder.emoji !== '📁' ? esc(folder.emoji) : bookmarkIconSvg(true, 20)}</span>
+              <h4 class="cf-detail-title">${esc(folder.name)}</h4>
+            </div>
+            <div class="cf-detail-tools">
+              ${items.length ? `<button type="button" class="btn btn-sm btn-primary" id="cfDetailPlayBtn">▶ پخش پیوسته</button>` : ''}
+              <button type="button" class="btn btn-sm" id="cfDetailEditBtn">✏️ ویرایش</button>
+              <button type="button" class="btn btn-sm" id="cfDetailExportBtn">📤 خروجی</button>
+            </div>
+          </div>
+          <div class="cf-filter-chips">
+            <button type="button" class="cf-chip ${cfDetailTypeFilter === 'all' ? 'active' : ''}" data-cf-dt="all">همه (${allItems.length})</button>
+            <button type="button" class="cf-chip ${cfDetailTypeFilter === 'word' ? 'active' : ''}" data-cf-dt="word">📝 لغات (${allItems.filter(x => x.type === 'word').length})</button>
+            <button type="button" class="cf-chip ${cfDetailTypeFilter === 'sentence' ? 'active' : ''}" data-cf-dt="sentence">💬 جملات (${allItems.filter(x => x.type === 'sentence').length})</button>
+            <button type="button" class="cf-chip ${cfDetailTypeFilter === 'example' ? 'active' : ''}" data-cf-dt="example">📌 مثال‌ها (${allItems.filter(x => x.type === 'example').length})</button>
+          </div>`;
+
+        if (!items.length) {
+            html += `<div class="empty">هنوز موردی در این فیلتر داخل این پوشه نیست.</div>`;
+        } else {
+            html += `<div class="cf-items-list">` + items.map((it, idx) => `
+              <div class="cf-item-card" data-cf-item-id="${esc(it.id)}" data-cf-item-idx="${idx}">
+                <div class="cf-item-top">
+                  <div class="cf-item-source">
+                    <span class="cf-type-tag">${typeNames[it.type] || '📄 مورد'}</span>
+                    ${it.source ? `<span>${esc(it.source)}</span>` : ''}
+                    ${it.lessonTitle ? `<span>· ${esc(it.lessonTitle)}</span>` : ''}
+                  </div>
+                </div>
+                <div class="cf-item-de">${highlightClickableWords(it.de || '')}</div>
+                ${it.fa ? `<div class="cf-item-fa">${esc(it.fa)}</div>` : ''}
+                ${it.note ? `<div class="cf-item-note">📝 ${esc(it.note)}</div>` : ''}
+                <div class="cf-item-actions">
+                  <button type="button" class="btn btn-sm" data-cfi-speak="${esc(it.id)}">🔊 پخش</button>
+                  <button type="button" class="btn btn-sm" data-cfi-copy="${esc(it.id)}">📋 کپی</button>
+                  <button type="button" class="btn btn-sm" data-cfi-grammar="${esc(it.id)}">📖 گرامر</button>
+                  <button type="button" class="btn btn-sm" data-cfi-manage="${esc(it.id)}" style="display:inline-flex;align-items:center;gap:4px;">${bookmarkIconSvg(true, 13)} ذخیره</button>
+                  <button type="button" class="btn btn-sm" data-cfi-del="${esc(it.id)}" style="color:var(--danger);">🗑 حذف</button>
+                </div>
+              </div>`).join('') + `</div>`;
+        }
+        detailView.innerHTML = html;
+        wireClickableWords(detailView);
+
+        document.getElementById('cfBackBtn')?.addEventListener('click', () => { cfSelectedFolderId = null; renderFoldersTab(); });
+        document.getElementById('cfDetailEditBtn')?.addEventListener('click', () => openCustomFolderModal(folder.id));
+        document.getElementById('cfDetailExportBtn')?.addEventListener('click', () => {
+            exportData(folder, `folder-${(folder.name || 'custom').replace(/[^\w\u0600-\u06FF-]+/g, '_')}.json`);
+            toast('📤 خروجی پوشه آماده شد', 'success');
+        });
+        document.getElementById('cfDetailPlayBtn')?.addEventListener('click', () => startFolderSeqPlayback(folder.id, items));
+        detailView.querySelectorAll('[data-cf-dt]').forEach(ch => {
+            ch.addEventListener('click', () => { cfDetailTypeFilter = ch.dataset.cfDt; renderCustomFolderDetail(folder.id); });
+        });
+        detailView.querySelectorAll('[data-cfi-speak]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const it = allItems.find(x => x.id === btn.dataset.cfiSpeak);
+                if (it) speak(it.de, it.audio);
+            });
+        });
+        detailView.querySelectorAll('[data-cfi-copy]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const it = allItems.find(x => x.id === btn.dataset.cfiCopy);
+                if (!it) return;
+                navigator.clipboard?.writeText(it.fa ? `${it.de}\n${it.fa}` : it.de)
+                    .then(() => toast('📋 کپی شد', 'success')).catch(() => toast('کپی ناموفق بود', 'warning'));
+            });
+        });
+        detailView.querySelectorAll('[data-cfi-grammar]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const it = allItems.find(x => x.id === btn.dataset.cfiGrammar);
+                if (it) openGrammarExplainModal(it.de, it.fa || '');
+            });
+        });
+        detailView.querySelectorAll('[data-cfi-manage]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const it = allItems.find(x => x.id === btn.dataset.cfiManage);
+                if (it) openSaveSheet(it, { showGrammar: true, showMarks: false, onChange: () => renderCustomFolderDetail(folder.id) });
+            });
+        });
+        detailView.querySelectorAll('[data-cfi-del]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                folder.items = allItems.filter(x => x.id !== btn.dataset.cfiDel);
+                save();
+                renderCustomFolderDetail(folder.id);
+                toast('از پوشه حذف شد', 'warning');
+            });
+        });
+    }
+
+    function bindCustomFoldersEvents() {
+        document.getElementById('cfCreateFolderBtn')?.addEventListener('click', () => openCustomFolderModal(null));
+        document.getElementById('cfSearchInput')?.addEventListener('input', () => renderFoldersTab());
+        document.getElementById('cfTypeFilter')?.addEventListener('change', () => renderFoldersTab());
+
+        document.getElementById('cfFolderModalClose')?.addEventListener('click', closeCustomFolderModal);
+        document.getElementById('cfFolderCancelBtn')?.addEventListener('click', closeCustomFolderModal);
+        document.getElementById('cfFolderSaveBtn')?.addEventListener('click', saveCustomFolderFromModal);
+        document.getElementById('cfFolderNameInput')?.addEventListener('keydown', e => {
+            if (e.key === 'Enter') { e.preventDefault(); saveCustomFolderFromModal(); }
+        });
+        document.getElementById('modalCustomFolder')?.addEventListener('click', e => {
+            if (e.target.id === 'modalCustomFolder') closeCustomFolderModal();
+        });
+
+        document.getElementById('cfSaveSheetClose')?.addEventListener('click', closeSaveSheet);
+        document.getElementById('modalSaveSheet')?.addEventListener('click', e => {
+            if (e.target.id === 'modalSaveSheet') closeSaveSheet();
+        });
+
+        ['cfMarkHeart', 'cfMarkStar', 'cfMarkFire'].forEach(btnId => {
+            document.getElementById(btnId)?.addEventListener('click', () => {
+                if (!cfSaveCtx) return;
+                const level = btnId === 'cfMarkHeart' ? 'heart' : btnId === 'cfMarkStar' ? 'star' : 'fire';
+                if (cfSaveCtx.wordObj) {
+                    setWordMark(cfSaveCtx.wordObj.id, cfSaveCtx.wordObj[level] ? null : level);
+                    renderSaveSheetMarks();
+                    renderWordTable();
+                    renderCards();
+                } else if (cfSaveCtx.sentenceObj) {
+                    const s = cfSaveCtx.sentenceObj;
+                    const was = !!s[level];
+                    s.heart = false; s.star = false; s.fire = false;
+                    if (!was) s[level] = true;
+                    save();
+                    renderSaveSheetMarks();
+                    toast(s[level] ? 'نشان ذخیره شد' : 'نشان برداشته شد', 'success');
+                }
+                if (typeof cfSaveCtx.onChange === 'function') cfSaveCtx.onChange();
+            });
+        });
+
+        document.getElementById('cfQuickCreateForm')?.addEventListener('submit', e => {
+            e.preventDefault();
+            if (!cfSaveCtx) return;
+            const input = document.getElementById('cfQuickFolderName');
+            const name = (input?.value || '').trim();
+            if (!name) { toast('نام مجموعه را بنویسید', 'warning'); return; }
+            const color = CF_COLORS[getCustomFolders().length % CF_COLORS.length];
+            const emoji = CF_EMOJIS[getCustomFolders().length % CF_EMOJIS.length];
+            const newFolder = {
+                id: 'fld-' + uid(),
+                name,
+                emoji,
+                color,
+                createdAt: Date.now(),
+                items: []
+            };
+            getCustomFolders().unshift(newFolder);
+            toggleItemInCustomFolder(newFolder.id, cfSaveCtx.item);
+            if (input) input.value = '';
+            renderSaveSheetFolders();
+            if (typeof cfSaveCtx.onChange === 'function') cfSaveCtx.onChange();
+            const cfTab = document.getElementById('tab-folders');
+            if (cfTab && !cfTab.classList.contains('hidden')) renderFoldersTab();
+            toast(`🔖 مجموعه «${name}» ساخته و ذخیره شد`, 'success');
+        });
+    }
+
+    // ═══════════════════════════════════════════════════════════════════
+    // SEQUENTIAL VOCAB / CARDS / FOLDER PLAYER (with Auto-Scroll)
+    // ═══════════════════════════════════════════════════════════════════
+    const VSP_SPEEDS = [0.75, 1, 1.25, 1.5];
+    const VSP_REPEATS = [1, 2, 3, 5];
+    const VSP_REPEAT_KEY = 'german-vocab-vsp-repeat';
+    let savedVspRepeatIdx = 0;
+    try {
+        const rawRep = parseInt(localStorage.getItem(VSP_REPEAT_KEY) || '0', 10);
+        if (!Number.isNaN(rawRep) && rawRep >= 0 && rawRep < VSP_REPEATS.length) savedVspRepeatIdx = rawRep;
+    } catch (e) { }
+    const vspState = {
+        active: false,
+        playing: false,
+        source: 'list', // 'list' | 'cards' | 'folder'
+        queue: [],
+        listWords: [],
+        cardWords: [],
+        index: 0,
+        speedIdx: 1,
+        repeatIdx: savedVspRepeatIdx,
+        currentRepeat: 0,
+        loop: false,
+        autoScroll: true,
+        includeExample: false,
+        timer: null,
+        runToken: 0,
+        inViewList: false,
+        inViewCards: false,
+        audio: null
+    };
+
+    function getActiveTabName() {
+        const active = document.querySelector('.tab.active');
+        return active ? active.dataset.tab : 'list';
+    }
+
+    function getCurrentVisibleVocabQueue() {
+        const tab = getActiveTabName();
+        if (tab === 'cards') return vspState.cardWords;
+        if (tab === 'list') return vspState.listWords;
+        return [];
+    }
+
+    function wordToVspItem(w) {
+        return {
+            id: w.id,
+            de: getFullGermanWord(w),
+            fa: w.fa || '',
+            audio: w.audio || '',
+            ex: w.ex || '',
+            exAudio: w.exAudio || ''
+        };
+    }
+
+    function syncVocabPlayerQueueAfterRender(tabName) {
+        const activeTab = getActiveTabName();
+        if (activeTab === tabName && vspState.source === tabName) {
+            const words = tabName === 'cards' ? vspState.cardWords : vspState.listWords;
+            const prevId = vspState.queue[vspState.index]?.id;
+            vspState.queue = words.map(wordToVspItem);
+            if (!vspState.queue.length) {
+                stopVocabSeqPlayer();
+            } else if (prevId) {
+                const newIdx = vspState.queue.findIndex(x => x.id === prevId);
+                if (newIdx >= 0) vspState.index = newIdx;
+                else {
+                    vspState.index = 0;
+                    if (vspState.playing) stopVocabSeqPlayer();
+                }
+            } else {
+                vspState.index = 0;
+            }
+            updateVocabPlayerUI();
+            highlightActiveVocabItem();
+        }
+        requestAnimationFrame(() => updateVocabPlayerVisibility());
+    }
+
+    function isElementVisibleInViewport(el) {
+        if (!el) return false;
+        const rect = el.getBoundingClientRect();
+        const vh = window.innerHeight || document.documentElement.clientHeight || 800;
+        return rect.height > 0 && rect.bottom > 40 && rect.top < vh - 20;
+    }
+
+    function updateVocabPlayerVisibility() {
+        const player = document.getElementById('vocabSeqPlayer');
+        if (!player) return;
+        const mainApp = document.getElementById('mainApp');
+        const mainVisible = mainApp && !mainApp.classList.contains('hidden');
+        const tab = getActiveTabName();
+
+        let shouldShow = false;
+        if (mainVisible) {
+            if (tab === 'list' && vspState.listWords.length > 0) {
+                const el = document.getElementById('wordTableContainer');
+                shouldShow = vspState.playing || vspState.inViewList || isElementVisibleInViewport(el);
+            } else if (tab === 'cards' && vspState.cardWords.length > 0) {
+                const el = document.getElementById('cardsContainer');
+                shouldShow = vspState.playing || vspState.inViewCards || isElementVisibleInViewport(el);
+            } else if (tab === 'folders' && vspState.active && vspState.source === 'folder' && vspState.queue.length > 0) {
+                shouldShow = true;
+            }
+        }
+
+        player.classList.toggle('hidden', !shouldShow);
+        document.body.classList.toggle('vsp-visible', shouldShow);
+        if (shouldShow) {
+            if ((tab === 'list' || tab === 'cards') && vspState.source !== tab && !vspState.playing) {
+                vspState.source = tab;
+                vspState.queue = getCurrentVisibleVocabQueue().map(wordToVspItem);
+                vspState.index = 0;
+            } else if ((tab === 'list' || tab === 'cards') && vspState.source === tab && !vspState.queue.length) {
+                vspState.queue = getCurrentVisibleVocabQueue().map(wordToVspItem);
+            }
+            updateVocabPlayerUI();
+        }
+    }
+
+    function clearVocabHighlights() {
+        document.querySelectorAll('.vocab-playing-active').forEach(el => el.classList.remove('vocab-playing-active'));
+    }
+
+    function highlightActiveVocabItem() {
+        clearVocabHighlights();
+        if (!vspState.active || !vspState.queue.length) return;
+        const item = vspState.queue[vspState.index];
+        if (!item) return;
+        let targetEl = null;
+        if (vspState.source === 'list') {
+            targetEl = document.querySelector(`#wordTableContainer tr[data-id="${CSS.escape(item.id)}"]`);
+        } else if (vspState.source === 'cards') {
+            targetEl = document.querySelector(`#cardsContainer .word-card[data-card-id="${CSS.escape(item.id)}"]`);
+        } else if (vspState.source === 'folder') {
+            targetEl = document.querySelector(`#cfDetailView .cf-item-card[data-cf-item-id="${CSS.escape(item.id)}"]`);
+        }
+        if (targetEl) {
+            targetEl.classList.add('vocab-playing-active');
+            if (vspState.autoScroll && vspState.playing) {
+                try { targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) { }
+            }
+        }
+    }
+
+    function updateVocabPlayerUI() {
+        const badge = document.getElementById('vspSourceBadge');
+        const title = document.getElementById('vspTitle');
+        const sub = document.getElementById('vspSub');
+        const counter = document.getElementById('vspCounter');
+        const playBtn = document.getElementById('vspPlayBtn');
+        const prevBtn = document.getElementById('vspPrevBtn');
+        const nextBtn = document.getElementById('vspNextBtn');
+        const prog = document.getElementById('vspProgress');
+        const speedBtns = [document.getElementById('vspSpeedBtn'), document.getElementById('vspSpeedBtnMobile')].filter(Boolean);
+        const repeatQuickBtn = document.getElementById('vspRepeatQuickBtn');
+        const loopBtns = [document.getElementById('vspLoopBtn'), document.getElementById('vspLoopBtnMobile')].filter(Boolean);
+        const autoBtns = [document.getElementById('vspAutoScrollBtn'), document.getElementById('vspAutoScrollBtnMobile')].filter(Boolean);
+        const modeBtns = [document.getElementById('vspModeBtn'), document.getElementById('vspModeBtnMobile')].filter(Boolean);
+
+        const queue = vspState.queue;
+        const cur = queue[vspState.index] || null;
+        const repeatTotal = VSP_REPEATS[vspState.repeatIdx] || 1;
+        if (badge) badge.textContent = vspState.source === 'cards' ? '📇' : vspState.source === 'folder' ? '🔖' : '📋';
+        if (title) title.textContent = cur ? cur.de : '—';
+        if (sub) {
+            if (cur) {
+                const baseSub = cur.fa || (vspState.playing ? 'در حال پخش...' : 'آماده پخش');
+                const repPrefix = (vspState.playing && repeatTotal > 1 && vspState.currentRepeat > 0)
+                    ? `تکرار ${vspState.currentRepeat}/${repeatTotal} · `
+                    : '';
+                sub.textContent = repPrefix + baseSub;
+            } else {
+                sub.textContent = 'لغتی برای پخش نیست';
+            }
+        }
+        if (counter) counter.textContent = queue.length ? `${vspState.index + 1} / ${queue.length}` : '0 / 0';
+        if (playBtn) {
+            playBtn.innerHTML = vspState.playing
+                ? '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>'
+                : '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
+            playBtn.classList.toggle('is-playing', !!vspState.playing);
+        }
+        if (prevBtn) prevBtn.disabled = !queue.length || (vspState.index <= 0 && !vspState.loop);
+        if (nextBtn) nextBtn.disabled = !queue.length || (vspState.index >= queue.length - 1 && !vspState.loop);
+        if (prog) {
+            prog.min = 0;
+            prog.max = Math.max(0, queue.length - 1);
+            prog.value = Math.min(vspState.index, Math.max(0, queue.length - 1));
+            const pct = queue.length > 1 ? (vspState.index / (queue.length - 1)) * 100 : 0;
+            prog.style.setProperty('--vsp-pct', `${pct}%`);
+        }
+        speedBtns.forEach(b => { b.textContent = `${VSP_SPEEDS[vspState.speedIdx]}×`; });
+        document.querySelectorAll('[data-vsp-repeat]').forEach(btn => {
+            const val = parseInt(btn.dataset.vspRepeat, 10);
+            btn.classList.toggle('active', val === repeatTotal);
+            btn.setAttribute('aria-pressed', val === repeatTotal ? 'true' : 'false');
+        });
+        if (repeatQuickBtn) {
+            repeatQuickBtn.textContent = `🔁 ${repeatTotal}×`;
+            repeatQuickBtn.classList.toggle('active', repeatTotal > 1);
+        }
+        loopBtns.forEach(b => {
+            b.classList.toggle('active', vspState.loop);
+            b.textContent = vspState.loop ? '🔁 تکرار لیست: روشن' : '🔁 تکرار لیست';
+        });
+        autoBtns.forEach(b => { b.classList.toggle('active', vspState.autoScroll); });
+        modeBtns.forEach(b => {
+            b.textContent = vspState.includeExample ? 'لغت + مثال' : 'فقط لغت';
+            b.classList.toggle('active', vspState.includeExample);
+            b.classList.toggle('hidden', vspState.source === 'folder');
+        });
+    }
+
+    function cancelVspSpeechOnly() {
+        if (vspState.timer) { clearTimeout(vspState.timer); vspState.timer = null; }
+        if (vspState.audio) {
+            try { vspState.audio.pause(); vspState.audio.currentTime = 0; } catch (e) { }
+            vspState.audio = null;
+        }
+        if (window.speechSynthesis) {
+            try { window.speechSynthesis.cancel(); } catch (e) { }
+        }
+    }
+
+    function stopVocabSeqPlayer() {
+        vspState.runToken++;
+        vspState.playing = false;
+        vspState.active = false;
+        cancelVspSpeechOnly();
+        clearVocabHighlights();
+        updateVocabPlayerUI();
+        updateVocabPlayerVisibility();
+    }
+
+    function playSingleVspUtterance(text, audioUrl, token) {
+        return new Promise(resolve => {
+            if (token !== vspState.runToken || !vspState.playing) return resolve(false);
+            let settled = false;
+            let safetyTimer = null;
+            const finish = val => {
+                if (settled) return;
+                settled = true;
+                if (safetyTimer) { clearTimeout(safetyTimer); safetyTimer = null; }
+                resolve(val);
+            };
+            const cleanText = String(text || '').trim();
+            const speed = VSP_SPEEDS[vspState.speedIdx] || 1;
+            const runTTS = () => {
+                if (token !== vspState.runToken || !vspState.playing) return finish(false);
+                if (!cleanText || !('speechSynthesis' in window)) return finish(true);
+                try {
+                    window.speechSynthesis.cancel();
+                    const u = new SpeechSynthesisUtterance(cleanText);
+                    u.lang = 'de-DE';
+                    u.rate = Math.max(0.5, Math.min(2, 0.9 * speed));
+                    u.onend = () => finish(token === vspState.runToken && vspState.playing);
+                    u.onerror = () => finish(token === vspState.runToken && vspState.playing);
+                    const estMs = Math.max(2600, Math.min(12000, Math.round((cleanText.length * 160) / speed) + 1400));
+                    safetyTimer = setTimeout(() => finish(token === vspState.runToken && vspState.playing), estMs);
+                    window.speechSynthesis.speak(u);
+                } catch (e) {
+                    finish(true);
+                }
+            };
+            const direct = audioUrl ? toDirectAudioUrl(audioUrl) : '';
+            if (direct) {
+                try {
+                    const a = new Audio(direct);
+                    a.playbackRate = speed;
+                    vspState.audio = a;
+                    a.onended = () => { if (vspState.audio === a) vspState.audio = null; finish(token === vspState.runToken && vspState.playing); };
+                    a.onerror = () => { if (vspState.audio === a) vspState.audio = null; runTTS(); };
+                    a.play().catch(() => { if (vspState.audio === a) vspState.audio = null; runTTS(); });
+                    return;
+                } catch (e) { }
+            }
+            runTTS();
+        });
+    }
+
+    async function playVspCurrentIndex() {
+        cancelVspSpeechOnly();
+        if (!vspState.queue.length) { stopVocabSeqPlayer(); return; }
+        const token = ++vspState.runToken;
+        vspState.active = true;
+        vspState.playing = true;
+        const item = vspState.queue[vspState.index];
+        vspState.currentRepeat = 1;
+        updateVocabPlayerUI();
+        highlightActiveVocabItem();
+
+        for (let rep = 1; rep <= (VSP_REPEATS[vspState.repeatIdx] || 1); rep++) {
+            if (token !== vspState.runToken || !vspState.playing) return;
+            vspState.currentRepeat = rep;
+            updateVocabPlayerUI();
+
+            const ok1 = await playSingleVspUtterance(item.de, item.audio, token);
+            if (!ok1 || token !== vspState.runToken || !vspState.playing) return;
+
+            if (vspState.includeExample && vspState.source !== 'folder' && item.ex) {
+                await new Promise(r => { vspState.timer = setTimeout(r, 320); });
+                if (token !== vspState.runToken || !vspState.playing) return;
+                const ok2 = await playSingleVspUtterance(item.ex, item.exAudio, token);
+                if (!ok2 || token !== vspState.runToken || !vspState.playing) return;
+            }
+
+            if (rep < (VSP_REPEATS[vspState.repeatIdx] || 1)) {
+                await new Promise(r => { vspState.timer = setTimeout(r, 450); });
+                if (token !== vspState.runToken || !vspState.playing) return;
+            }
+        }
+
+        vspState.currentRepeat = 0;
+        vspState.timer = setTimeout(() => {
+            if (token !== vspState.runToken || !vspState.playing) return;
+            if (vspState.index < vspState.queue.length - 1) {
+                vspState.index++;
+                playVspCurrentIndex();
+            } else if (vspState.loop && vspState.queue.length > 0) {
+                vspState.index = 0;
+                playVspCurrentIndex();
+            } else {
+                vspState.playing = false;
+                updateVocabPlayerUI();
+                toast('✅ پخش لیست تمام شد', 'success');
+            }
+        }, 550);
+    }
+
+    function startFolderSeqPlayback(folderId, customItems) {
+        const folder = getCustomFolder(folderId);
+        if (!folder) return;
+        const items = Array.isArray(customItems) ? customItems : (folder.items || []);
+        if (!items.length) { toast('این مجموعه هنوز خالی است', 'warning'); return; }
+        cfSelectedFolderId = folderId;
+        switchTab('folders');
+        vspState.source = 'folder';
+        vspState.queue = items.map(it => ({
+            id: it.id,
+            de: it.de || '',
+            fa: it.fa || '',
+            audio: it.audio || '',
+            ex: '',
+            exAudio: ''
+        }));
+        vspState.index = 0;
+        vspState.active = true;
+        updateVocabPlayerVisibility();
+        playVspCurrentIndex();
+    }
+
+    function bindVocabSeqPlayerEvents() {
+        // Ensure player sits directly on document.body so it ALWAYS spans 100% of the viewport width
+        const playerEl = document.getElementById('vocabSeqPlayer');
+        if (playerEl && playerEl.parentElement !== document.body) {
+            document.body.appendChild(playerEl);
+        }
+
+        const bindClickBoth = (idA, idB, handler) => {
+            document.getElementById(idA)?.addEventListener('click', handler);
+            document.getElementById(idB)?.addEventListener('click', handler);
+        };
+
+        document.getElementById('vspPlayBtn')?.addEventListener('click', () => {
+            const tab = getActiveTabName();
+            if ((tab === 'list' || tab === 'cards') && vspState.source !== tab) {
+                vspState.source = tab;
+                vspState.queue = getCurrentVisibleVocabQueue().map(wordToVspItem);
+                vspState.index = 0;
+            }
+            if (!vspState.queue.length) {
+                vspState.queue = getCurrentVisibleVocabQueue().map(wordToVspItem);
+            }
+            if (!vspState.queue.length) return;
+            if (vspState.playing) {
+                vspState.runToken++;
+                vspState.playing = false;
+                cancelVspSpeechOnly();
+                updateVocabPlayerUI();
+            } else {
+                playVspCurrentIndex();
+            }
+        });
+        document.getElementById('vspPrevBtn')?.addEventListener('click', () => {
+            if (!vspState.queue.length) return;
+            if (vspState.index > 0) vspState.index--;
+            else if (vspState.loop) vspState.index = vspState.queue.length - 1;
+            if (vspState.playing) playVspCurrentIndex();
+            else { vspState.active = true; updateVocabPlayerUI(); highlightActiveVocabItem(); }
+        });
+        document.getElementById('vspNextBtn')?.addEventListener('click', () => {
+            if (!vspState.queue.length) return;
+            if (vspState.index < vspState.queue.length - 1) vspState.index++;
+            else if (vspState.loop) vspState.index = 0;
+            if (vspState.playing) playVspCurrentIndex();
+            else { vspState.active = true; updateVocabPlayerUI(); highlightActiveVocabItem(); }
+        });
+        document.getElementById('vspProgress')?.addEventListener('input', e => {
+            if (!vspState.queue.length) return;
+            const idx = parseInt(e.target.value, 10);
+            if (Number.isNaN(idx)) return;
+            vspState.index = Math.max(0, Math.min(vspState.queue.length - 1, idx));
+            vspState.active = true;
+            if (vspState.playing) playVspCurrentIndex();
+            else { updateVocabPlayerUI(); highlightActiveVocabItem(); }
+        });
+        bindClickBoth('vspSpeedBtn', 'vspSpeedBtnMobile', () => {
+            vspState.speedIdx = (vspState.speedIdx + 1) % VSP_SPEEDS.length;
+            updateVocabPlayerUI();
+        });
+        const setVspRepeatIdx = (newIdx) => {
+            vspState.repeatIdx = Math.max(0, Math.min(VSP_REPEATS.length - 1, newIdx));
+            try { localStorage.setItem(VSP_REPEAT_KEY, String(vspState.repeatIdx)); } catch (e) { }
+            updateVocabPlayerUI();
+            const rep = VSP_REPEATS[vspState.repeatIdx];
+            toast(rep === 1 ? 'هر لغت ۱ بار پخش می‌شود' : `هر لغت ${rep} بار تکرار می‌شود`, 'success');
+        };
+        document.querySelectorAll('[data-vsp-repeat]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const val = parseInt(btn.dataset.vspRepeat, 10);
+                const idx = VSP_REPEATS.indexOf(val);
+                if (idx >= 0) setVspRepeatIdx(idx);
+            });
+        });
+        document.getElementById('vspRepeatQuickBtn')?.addEventListener('click', () => {
+            setVspRepeatIdx((vspState.repeatIdx + 1) % VSP_REPEATS.length);
+        });
+        bindClickBoth('vspLoopBtn', 'vspLoopBtnMobile', () => {
+            vspState.loop = !vspState.loop;
+            updateVocabPlayerUI();
+        });
+        bindClickBoth('vspAutoScrollBtn', 'vspAutoScrollBtnMobile', () => {
+            vspState.autoScroll = !vspState.autoScroll;
+            updateVocabPlayerUI();
+            if (vspState.autoScroll) highlightActiveVocabItem();
+        });
+        bindClickBoth('vspModeBtn', 'vspModeBtnMobile', () => {
+            vspState.includeExample = !vspState.includeExample;
+            updateVocabPlayerUI();
+        });
+        document.getElementById('vspMoreBtn')?.addEventListener('click', () => {
+            const drawer = document.getElementById('vspOptionsDrawer');
+            const btn = document.getElementById('vspMoreBtn');
+            if (!drawer || !btn) return;
+            const willOpen = drawer.classList.contains('hidden');
+            drawer.classList.toggle('hidden', !willOpen);
+            btn.classList.toggle('active', willOpen);
+            btn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+        });
+        document.getElementById('vspStopBtn')?.addEventListener('click', () => {
+            const drawer = document.getElementById('vspOptionsDrawer');
+            const btn = document.getElementById('vspMoreBtn');
+            if (drawer) drawer.classList.add('hidden');
+            if (btn) { btn.classList.remove('active'); btn.setAttribute('aria-expanded', 'false'); }
+            stopVocabSeqPlayer();
+        });
+
+        // Observe when word list or cards container actually enter the viewport
+        if ('IntersectionObserver' in window) {
+            const io = new IntersectionObserver(entries => {
+                entries.forEach(entry => {
+                    if (entry.target.id === 'wordTableContainer') vspState.inViewList = entry.isIntersecting;
+                    if (entry.target.id === 'cardsContainer') vspState.inViewCards = entry.isIntersecting;
+                });
+                updateVocabPlayerVisibility();
+            }, { threshold: 0.01 });
+            const lc = document.getElementById('wordTableContainer');
+            const cc = document.getElementById('cardsContainer');
+            if (lc) io.observe(lc);
+            if (cc) io.observe(cc);
+        }
+        window.addEventListener('scroll', updateVocabPlayerVisibility, { passive: true });
+        window.addEventListener('resize', updateVocabPlayerVisibility, { passive: true });
     }
 
     init();
     watchModalFocus();
     setupA11y();
+    updateVocabPlayerVisibility();
 
     // file 6----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 

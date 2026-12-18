@@ -23,7 +23,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./assets/icon-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="./assets/icon-180.png">
   <link rel="preload" href="./fonts/Vazirmatn-Variable.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="./style/style2.css">
+  <link rel="stylesheet" href="./style/style2.css?v=28">
 </head>
 
 <body>
@@ -31,7 +31,9 @@
   <!-- ============ BOOK LIBRARY ============ -->
   <div id="bookLibraryScreen" class="book-library-screen">
     <div class="library-topbar">
-      <button class="theme-toggle-btn" id="themeToggleLibrary" title="تغییر تم">🌙</button>
+      <button class="theme-toggle-btn settings-gear-btn" id="settingsBtnLibrary" title="تنظیمات" aria-label="تنظیمات">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      </button>
     </div>
     <div class="library-hero">
       <h1>📚 کتابخانه من</h1>
@@ -64,8 +66,8 @@
             <span class="hbtn-icon">🔍</span>
             <span class="hbtn-text">جستجو</span>
           </button>
-          <button class="header-action-btn header-theme-btn" id="themeToggleMain" title="تغییر تم">
-            <span class="hbtn-icon">🌙</span>
+          <button class="header-action-btn header-theme-btn settings-gear-btn" id="settingsBtnMain" title="تنظیمات" aria-label="تنظیمات">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           </button>
         </div>
       </div>
@@ -112,6 +114,7 @@
         <button class="tab" data-tab="verbs">⚡ افعال</button>
         <button class="tab" data-tab="stories">📖 داستان‌ها</button>
         <button class="tab" data-tab="favorites">❤️⭐🔥 علاقه‌مندی‌ها</button>
+        <button class="tab" data-tab="folders" style="display:inline-flex;align-items:center;gap:5px;"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-4.2L5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg> ذخیره‌شده‌ها</button>
         <button class="tab" data-tab="videos">🎬 ویدیوها</button>
         <button class="tab" data-tab="audios">🎙 آدیوها</button>
         <button class="tab" data-tab="playlists">🎵 پلی‌لیست</button>
@@ -408,6 +411,34 @@
 
           <!-- نمایش محتوا -->
           <div id="favoritesContainer"></div>
+        </div>
+      </div>
+
+      <!-- ============ TAB FOLDERS — 🔖 ذخیره‌شده‌ها ============ -->
+      <div id="tab-folders" class="tab-content hidden">
+        <div class="panel">
+          <div class="cf-header-row">
+            <div>
+              <h3 style="display:inline-flex;align-items:center;gap:7px;"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-4.2L5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg> ذخیره‌شده‌ها و مجموعه‌های من</h3>
+              <p class="cf-subtitle">لغات، مثال‌ها، جملات داستان، گرامر و افعال را با آیکون ذخیره در دسته‌های دلخواه خود نگه دارید.</p>
+            </div>
+            <button class="btn btn-primary btn-sm" id="cfCreateFolderBtn">➕ مجموعه جدید</button>
+          </div>
+
+          <div id="cfHomeView">
+            <div class="row" style="margin-bottom:12px;flex-wrap:wrap;gap:8px;">
+              <input id="cfSearchInput" placeholder="🔍 جستجو در ذخیره‌شده‌ها..." style="flex:3;min-width:140px;">
+              <select id="cfTypeFilter" style="flex:1;min-width:130px;">
+                <option value="all">همه موارد</option>
+                <option value="word">📝 لغات</option>
+                <option value="sentence">💬 جملات و داستان‌ها</option>
+                <option value="example">📌 مثال‌ها</option>
+              </select>
+            </div>
+            <div id="cfFoldersGrid" class="cf-folders-grid"></div>
+          </div>
+
+          <div id="cfDetailView" class="hidden"></div>
         </div>
       </div>
 
@@ -1450,6 +1481,126 @@
       </div>
 
       <!-- ═══════════════════════════════════════════════════════
+       پلیر تمام‌عرض پیوسته لغات و کارت‌ها (فقط هنگام نمایش لغات)
+       ═══════════════════════════════════════════════════════ -->
+      <div id="vocabSeqPlayer" class="vocab-seq-player hidden" role="region" aria-label="پخش پیوسته لغات">
+        <div class="vsp-progress-bar">
+          <input type="range" class="vsp-range" id="vspProgress" min="0" max="1" value="0" step="1" aria-label="پیشرفت لغات">
+        </div>
+        <div id="vspOptionsDrawer" class="vsp-options-drawer hidden">
+          <div class="vsp-repeat-group" role="group" aria-label="تعداد تکرار هر لغت">
+            <span class="vsp-repeat-label">تکرار هر لغت:</span>
+            <button type="button" class="vsp-rep-pill" data-vsp-repeat="1">1×</button>
+            <button type="button" class="vsp-rep-pill" data-vsp-repeat="2">2×</button>
+            <button type="button" class="vsp-rep-pill" data-vsp-repeat="3">3×</button>
+            <button type="button" class="vsp-rep-pill" data-vsp-repeat="5">5×</button>
+          </div>
+          <button type="button" class="vsp-chip-btn" id="vspModeBtnMobile" title="حالت خواندن">فقط لغت</button>
+          <button type="button" class="vsp-chip-btn active" id="vspAutoScrollBtnMobile" title="اسکرول خودکار روی لغت فعال">⏬ اسکرول</button>
+          <button type="button" class="vsp-chip-btn" id="vspSpeedBtnMobile" title="سرعت پخش">1×</button>
+          <button type="button" class="vsp-chip-btn" id="vspLoopBtnMobile" title="تکرار کل لیست">🔁 تکرار لیست</button>
+        </div>
+        <div class="vsp-mini-row">
+          <div class="vsp-main-controls">
+            <button type="button" class="vsp-icon-btn" id="vspPrevBtn" title="لغت قبلی" aria-label="قبلی">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+            </button>
+            <button type="button" class="vsp-play-btn" id="vspPlayBtn" title="پخش / توقف" aria-label="پخش یا توقف">▶</button>
+            <button type="button" class="vsp-icon-btn" id="vspNextBtn" title="لغت بعدی" aria-label="بعدی">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+            </button>
+          </div>
+          <div class="vsp-now">
+            <span class="vsp-badge" id="vspSourceBadge" aria-hidden="true">📋</span>
+            <div class="vsp-text-wrap">
+              <div class="vsp-title" id="vspTitle">—</div>
+              <div class="vsp-sub" id="vspSub">آماده پخش</div>
+            </div>
+          </div>
+          <div class="vsp-desktop-tools">
+            <div class="vsp-repeat-group" role="group" aria-label="تعداد تکرار هر لغت">
+              <span class="vsp-repeat-label">تکرار:</span>
+              <button type="button" class="vsp-rep-pill" data-vsp-repeat="1" title="هر لغت ۱ بار">1×</button>
+              <button type="button" class="vsp-rep-pill" data-vsp-repeat="2" title="هر لغت ۲ بار">2×</button>
+              <button type="button" class="vsp-rep-pill" data-vsp-repeat="3" title="هر لغت ۳ بار">3×</button>
+              <button type="button" class="vsp-rep-pill" data-vsp-repeat="5" title="هر لغت ۵ بار">5×</button>
+            </div>
+            <button type="button" class="vsp-chip-btn" id="vspModeBtn" title="حالت خواندن">فقط لغت</button>
+            <button type="button" class="vsp-chip-btn active" id="vspAutoScrollBtn" title="اسکرول خودکار روی لغت فعال">⏬ اسکرول</button>
+            <button type="button" class="vsp-chip-btn" id="vspSpeedBtn" title="سرعت پخش">1×</button>
+            <button type="button" class="vsp-chip-btn" id="vspLoopBtn" title="تکرار کل لیست">🔁 تکرار لیست</button>
+          </div>
+          <div class="vsp-end-controls">
+            <button type="button" class="vsp-chip-btn vsp-repeat-quick-btn" id="vspRepeatQuickBtn" title="تعداد تکرار هر لغت (کلیک برای تغییر)">1× تکرار</button>
+            <span class="vsp-counter" id="vspCounter">0/0</span>
+            <button type="button" class="vsp-icon-btn vsp-more-btn" id="vspMoreBtn" title="تنظیمات پخش" aria-label="تنظیمات پخش" aria-expanded="false">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="18 15 12 9 6 15"/></svg>
+            </button>
+            <button type="button" class="vsp-icon-btn vsp-stop-btn" id="vspStopBtn" title="توقف کامل" aria-label="توقف">✕</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ═══════════════════════════════════════════════════════
+       مودال ذخیره هوشمند (جمله / مثال / لغت → پوشه‌ها و نشان‌ها)
+       ═══════════════════════════════════════════════════════ -->
+      <div id="modalSaveSheet" class="modal-overlay">
+        <div class="modal-box cf-save-sheet">
+          <div class="cf-modal-head">
+            <h3 id="cfSaveSheetTitle" style="display:inline-flex;align-items:center;gap:6px;"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-4.2L5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg> ذخیره و دسته‌بندی</h3>
+            <button type="button" class="cf-modal-close" id="cfSaveSheetClose">✕</button>
+          </div>
+          <div id="cfSavePreview" class="cf-save-preview"></div>
+          <div id="cfSaveQuickActions" class="cf-save-quick-actions"></div>
+          <div id="cfSaveMarksSection" class="cf-save-marks-section hidden">
+            <div class="cf-section-label">نشانه‌گذاری سریع</div>
+            <div class="cf-marks-row">
+              <button type="button" class="cf-mark-pill" id="cfMarkHeart" data-level="heart">🤍 موردعلاقه</button>
+              <button type="button" class="cf-mark-pill" id="cfMarkStar" data-level="star">☆ مهم</button>
+              <button type="button" class="cf-mark-pill" id="cfMarkFire" data-level="fire">🔥 خیلی مهم</button>
+            </div>
+          </div>
+          <div class="cf-section-label">افزودن به مجموعه‌های ذخیره‌شده</div>
+          <div id="cfSaveFoldersList" class="cf-picker-list"></div>
+          <form id="cfQuickCreateForm" class="cf-quick-create">
+            <input type="text" id="cfQuickFolderName" placeholder="نام مجموعه جدید (مثلاً: اصطلاحات سفر)..." maxlength="60">
+            <button type="submit" class="btn btn-primary btn-sm">➕ بساز و ذخیره کن</button>
+          </form>
+        </div>
+      </div>
+
+      <!-- ═══════════════════════════════════════════════════════
+       مودال ساخت / ویرایش مجموعه دلخواه
+       ═══════════════════════════════════════════════════════ -->
+      <div id="modalCustomFolder" class="modal-overlay">
+        <div class="modal-box cf-folder-modal">
+          <div class="cf-modal-head">
+            <h3 id="cfFolderModalTitle">🔖 مجموعه جدید</h3>
+            <button type="button" class="cf-modal-close" id="cfFolderModalClose">✕</button>
+          </div>
+          <div class="cf-form-field">
+            <label for="cfFolderNameInput">نام مجموعه</label>
+            <input type="text" id="cfFolderNameInput" placeholder="مثلاً: جملات کاربردی رستوران" maxlength="60">
+          </div>
+          <div class="cf-form-field">
+            <label>آیکون</label>
+            <div id="cfEmojiPicker" class="cf-emoji-picker"></div>
+          </div>
+          <div class="cf-form-field">
+            <label for="cfFolderColorInput">رنگ نشانگر</label>
+            <div class="cf-color-row">
+              <div id="cfColorSwatches" class="cf-color-swatches"></div>
+              <input type="color" id="cfFolderColorInput" value="#6366f1">
+            </div>
+          </div>
+          <div class="cf-modal-actions">
+            <button type="button" class="btn" id="cfFolderCancelBtn">انصراف</button>
+            <button type="button" class="btn btn-primary" id="cfFolderSaveBtn">ذخیره مجموعه</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ═══════════════════════════════════════════════════════
        FAB — دکمه شناور پیشرفته (دسکتاپ + موبایل)
        ═══════════════════════════════════════════════════════ -->
       <div id="fabContainer" class="fab-container">
@@ -1540,8 +1691,45 @@
       <!-- ═══════════════════════════════════════════════════════
        SCRIPT
        ═══════════════════════════════════════════════════════ -->
+      <!-- ═══════════════════════════════════════════════════════
+       مودال تنظیمات برنامه (تم + دکمه شناور)
+       ═══════════════════════════════════════════════════════ -->
+      <div id="modalSettings" class="modal-overlay">
+        <div class="modal-box settings-modal-box">
+          <div class="cf-modal-head">
+            <h3 style="display:inline-flex;align-items:center;gap:8px;">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              تنظیمات
+            </h3>
+            <button type="button" class="cf-modal-close" id="settingsModalClose" aria-label="بستن تنظیمات">✕</button>
+          </div>
+          <div class="settings-list">
+            <div class="settings-row">
+              <div class="settings-info">
+                <div class="settings-title">حالت نمایش</div>
+                <div class="settings-desc">انتخاب بین تم تاریک و روشن</div>
+              </div>
+              <div class="settings-theme-seg" role="group" aria-label="انتخاب تم">
+                <button type="button" class="settings-seg-btn" data-set-theme="dark">🌙 تاریک</button>
+                <button type="button" class="settings-seg-btn" data-set-theme="light">☀️ روشن</button>
+              </div>
+            </div>
+            <div class="settings-row">
+              <div class="settings-info">
+                <div class="settings-title">دکمه شناور (منوی سریع)</div>
+                <div class="settings-desc" id="settingsFabStatus">نمایش دکمه دسترسی سریع روی صفحه</div>
+              </div>
+              <label class="settings-switch" aria-label="فعال یا غیرفعال کردن دکمه شناور">
+                <input type="checkbox" id="settingsFabToggle" checked>
+                <span class="settings-slider"></span>
+              </label>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <noscript><p style="padding:24px;text-align:center">برای استفاده از این برنامه باید جاوااسکریپت فعال باشد.</p></noscript>
-  <script src="./js/app.js"></script>
+  <script src="./js/app.js?v=28"></script>
 </body>
 
 
