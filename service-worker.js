@@ -1,12 +1,13 @@
 // JD Deutsch service worker
 // استراتژی: صفحه، اسکریپت و استایل «اول شبکه» (تا آپدیت‌ها فوراً برسند، آفلاین از کش)؛ فونت و تصویر «اول کش».
 // هر بار فایل‌ها عوض شد، عدد نسخه رو بالا ببر.
-const CACHE_VERSION = 'jd-deutsch-v9';
+const CACHE_VERSION = 'jd-deutsch-v10';
 const PRECACHE = [
   './',
   './index.html',
   './style/style2.css',
   './js/app.js',
+  './json/Menschen-A1.2.json',
   './manifest.json',
   './fonts/Vazirmatn-Variable.woff2',
   './assets/icon-192.png',

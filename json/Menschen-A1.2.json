@@ -2687,16 +2687,16 @@
             "w13-buecher",
             "w13-tisch",
             "w13-sofa",
-            "w13-prep-in",
-            "w13-prep-unter",
-            "w13-prep-auf",
-            "w13-prep-hinter",
-            "w13-prep-neben",
-            "w13-prep-vor",
-            "w13-prep-an",
-            "w13-prep-ueber",
-            "w13-prep-zwischen",
-            "w13-prep-ausser"
+            "w13-in",
+            "w13-unter",
+            "w13-auf",
+            "w13-hinter",
+            "w13-neben",
+            "w13-vor",
+            "w13-an",
+            "w13-ueber",
+            "w13-zwischen",
+            "w13-ausser"
           ],
           "grammarIds": [
             "g13-1",
@@ -3050,21 +3050,21 @@
             "w13-iran",
             "w13-kino",
             "w13-auto",
-            "w13-prep-mit",
-            "w13-prep-ohne",
-            "w13-prep-in",
-            "w13-prep-aus",
-            "w13-prep-nach",
-            "w13-prep-seit",
-            "w13-prep-bis",
-            "w13-prep-fuer",
-            "w13-prep-durch",
-            "w13-prep-gegen",
-            "w13-prep-um",
-            "w13-prep-ab",
-            "w13-prep-bei",
-            "w13-prep-zu",
-            "w13-prep-von"
+            "w13-mit",
+            "w13-ohne",
+            "w13-in",
+            "w13-aus",
+            "w13-nach",
+            "w13-seit",
+            "w13-bis",
+            "w13-fuer",
+            "w13-durch",
+            "w13-gegen",
+            "w13-um",
+            "w13-ab",
+            "w13-bei",
+            "w13-zu",
+            "w13-von"
           ],
           "grammarIds": [
             "g13-2",
@@ -3597,16 +3597,16 @@
         {
           "id": "letter-l13-1",
           "title": "Informelle E-Mail (ایمیل غیررسمی)",
-          "type": "letter-formal",
+          "type": "letter-informal",
           "topic": "دعوت به سفر و سینما (تمرین حروف اضافه)",
           "audio": "",
           "wordIds": [
             "w13-iran",
             "w13-auto",
-            "w13-prep-mit",
-            "w13-prep-ohne",
+            "w13-mit",
+            "w13-ohne",
             "w13-kino",
-            "w13-prep-in"
+            "w13-in"
           ],
           "grammarIds": [
             "g13-2",
@@ -3626,10 +3626,10 @@
           "wordIds": [
             "w13-iran",
             "w13-auto",
-            "w13-prep-aus",
-            "w13-prep-seit",
-            "w13-prep-fuer",
-            "w13-prep-von",
+            "w13-aus",
+            "w13-seit",
+            "w13-fuer",
+            "w13-von",
             "w13-regenbogengott"
           ],
           "grammarIds": [
@@ -3653,11 +3653,11 @@
             "w13-sofa",
             "w13-brille",
             "w13-buecher",
-            "w13-prep-in",
-            "w13-prep-auf",
-            "w13-prep-neben",
-            "w13-prep-unter",
-            "w13-prep-zwischen"
+            "w13-in",
+            "w13-auf",
+            "w13-neben",
+            "w13-unter",
+            "w13-zwischen"
           ],
           "grammarIds": [
             "g13-1",
@@ -4077,7 +4077,7 @@
       "title": "Lektion 13/2 (Wegbeschreibung und Präpositionen)",
       "words": [
         {
-          "id": "w13-ab",
+          "id": "l2-w13-ab",
           "de": "ab",
           "art": "prep",
           "plural": "–",
@@ -4157,7 +4157,7 @@
           "audios": []
         },
         {
-          "id": "w13-bei",
+          "id": "l2-w13-bei",
           "de": "bei",
           "art": "prep",
           "plural": "–",
@@ -4222,7 +4222,7 @@
           "audios": []
         },
         {
-          "id": "w13-zu",
+          "id": "l2-w13-zu",
           "de": "zu",
           "art": "prep",
           "plural": "–",
@@ -4287,7 +4287,7 @@
           "audios": []
         },
         {
-          "id": "w13-aus",
+          "id": "l2-w13-aus",
           "de": "aus",
           "art": "prep",
           "plural": "–",
@@ -4352,7 +4352,7 @@
           "audios": []
         },
         {
-          "id": "w13-nach",
+          "id": "l2-w13-nach",
           "de": "nach",
           "art": "prep",
           "plural": "–",
@@ -4417,7 +4417,7 @@
           "audios": []
         },
         {
-          "id": "w13-seit",
+          "id": "l2-w13-seit",
           "de": "seit",
           "art": "prep",
           "plural": "–",
@@ -4482,7 +4482,7 @@
           "audios": []
         },
         {
-          "id": "w13-ausser",
+          "id": "l2-w13-ausser",
           "de": "außer",
           "art": "prep",
           "plural": "–",
@@ -4547,7 +4547,7 @@
           "audios": []
         },
         {
-          "id": "w13-von",
+          "id": "l2-w13-von",
           "de": "von",
           "art": "prep",
           "plural": "–",
@@ -4612,7 +4612,7 @@
           "audios": []
         },
         {
-          "id": "w13-mit",
+          "id": "l2-w13-mit",
           "de": "mit",
           "art": "prep",
           "plural": "–",
@@ -4677,7 +4677,7 @@
           "audios": []
         },
         {
-          "id": "w13-bis",
+          "id": "l2-w13-bis",
           "de": "bis",
           "art": "prep",
           "plural": "–",
@@ -4742,7 +4742,7 @@
           "audios": []
         },
         {
-          "id": "w13-fuer",
+          "id": "l2-w13-fuer",
           "de": "für",
           "art": "prep",
           "plural": "–",
@@ -4807,7 +4807,7 @@
           "audios": []
         },
         {
-          "id": "w13-durch",
+          "id": "l2-w13-durch",
           "de": "durch",
           "art": "prep",
           "plural": "–",
@@ -4872,7 +4872,7 @@
           "audios": []
         },
         {
-          "id": "w13-gegen",
+          "id": "l2-w13-gegen",
           "de": "gegen",
           "art": "prep",
           "plural": "–",
@@ -4951,7 +4951,7 @@
           "audios": []
         },
         {
-          "id": "w13-ohne",
+          "id": "l2-w13-ohne",
           "de": "ohne",
           "art": "prep",
           "plural": "–",
@@ -5016,7 +5016,7 @@
           "audios": []
         },
         {
-          "id": "w13-um",
+          "id": "l2-w13-um",
           "de": "um",
           "art": "prep",
           "plural": "–",
@@ -5081,7 +5081,7 @@
           "audios": []
         },
         {
-          "id": "w13-in",
+          "id": "l2-w13-in",
           "de": "in",
           "art": "prep",
           "plural": "–",
@@ -5157,7 +5157,7 @@
           "audios": []
         },
         {
-          "id": "w13-vor",
+          "id": "l2-w13-vor",
           "de": "vor",
           "art": "prep",
           "plural": "–",
@@ -5229,7 +5229,7 @@
           "audios": []
         },
         {
-          "id": "w13-an",
+          "id": "l2-w13-an",
           "de": "an",
           "art": "prep",
           "plural": "–",
@@ -5301,7 +5301,7 @@
           "audios": []
         },
         {
-          "id": "w13-ueber",
+          "id": "l2-w13-ueber",
           "de": "über",
           "art": "prep",
           "plural": "–",
@@ -5373,7 +5373,7 @@
           "audios": []
         },
         {
-          "id": "w13-neben",
+          "id": "l2-w13-neben",
           "de": "neben",
           "art": "prep",
           "plural": "–",
@@ -5445,7 +5445,7 @@
           "audios": []
         },
         {
-          "id": "w13-zwischen",
+          "id": "l2-w13-zwischen",
           "de": "zwischen",
           "art": "prep",
           "plural": "–",
@@ -5517,7 +5517,7 @@
           "audios": []
         },
         {
-          "id": "w13-hinter",
+          "id": "l2-w13-hinter",
           "de": "hinter",
           "art": "prep",
           "plural": "–",
@@ -5589,7 +5589,7 @@
           "audios": []
         },
         {
-          "id": "w13-unter",
+          "id": "l2-w13-unter",
           "de": "unter",
           "art": "prep",
           "plural": "–",
@@ -5661,7 +5661,7 @@
           "audios": []
         },
         {
-          "id": "w13-auf",
+          "id": "l2-w13-auf",
           "de": "auf",
           "art": "prep",
           "plural": "–",
@@ -6121,7 +6121,7 @@
           "audios": []
         },
         {
-          "id": "w13-fahren",
+          "id": "l2-w13-fahren",
           "de": "fahren",
           "art": "Verb",
           "plural": "–",
@@ -6914,7 +6914,7 @@
           "audios": []
         },
         {
-          "id": "w13-bank",
+          "id": "l2-w13-bank",
           "de": "Bank",
           "art": "die",
           "plural": "Banken",
@@ -7404,7 +7404,7 @@
           "audios": []
         },
         {
-          "id": "w13-plan",
+          "id": "l2-w13-plan",
           "de": "Plan",
           "art": "der",
           "plural": "Pläne",
@@ -10497,7 +10497,7 @@
           "audios": []
         },
         {
-          "id": "w13-im",
+          "id": "l2-w13-im",
           "de": "im (in dem)",
           "art": "prep",
           "plural": "–",
@@ -14240,7 +14240,7 @@
             "w13-strasse",
             "w13-tragen",
             "w13-etwas",
-            "w13-beiden",
+            "w13-bieden",
             "w13-hier",
             "w13-oben",
             "w13-blick",
@@ -15004,7 +15004,7 @@
             "w13-ueber",
             "w13-tragen",
             "w13-etwas",
-            "w13-beiden",
+            "w13-bieden",
             "w13-hier",
             "w13-oben",
             "w13-plan",
@@ -15737,7 +15737,7 @@
         {
           "id": "letter-13-1",
           "title": "Informelle E-Mail: Mein Weg zur Arbeit",
-          "type": "letter-formal",
+          "type": "letter-informal",
           "topic": "توضیح مسیر روزانه",
           "audio": "",
           "wordIds": [

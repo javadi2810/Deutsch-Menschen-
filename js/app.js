@@ -172,6 +172,165 @@
         })[c]);
     }
 
+    function _bidiTokenClass(token) {
+        const t = token.trim();
+        if (t === 'Nominativ') return ' de-case-nom';
+        if (t === 'Akkusativ' || t === 'den' || t === 'Den') return ' de-case-akk';
+        if (t === 'Dativ' || t === 'dem' || t === 'Dem') return ' de-case-dat';
+        if (t === 'Genitiv') return ' de-case-gen';
+        if (t === 'der' || t === 'Der') return ' de-art-m';
+        if (t === 'die' || t === 'Die') return ' de-art-f';
+        if (t === 'das' || t === 'Das') return ' de-art-n';
+        return '';
+    }
+
+    function _trimBalancedTrailing(str) {
+        let out = str;
+        let tail = '';
+        // Strip trailing sentence punctuation that belongs to Persian RTL prose
+        while (out.length) {
+            const ch = out[out.length - 1];
+            if (ch === ',' || ch === '،' || ch === '؛' || ch === ':' || ch === '.') {
+                // Keep ellipsis inside German formulas
+                if (ch === '.' && out.endsWith('...')) break;
+                tail = ch + tail;
+                out = out.slice(0, -1);
+            } else if (ch === ' ') {
+                tail = ch + tail;
+                out = out.slice(0, -1);
+            } else {
+                break;
+            }
+        }
+        // Strip unmatched trailing closing paren
+        const opens = (out.match(/\(/g) || []).length;
+        const closes = (out.match(/\)/g) || []).length;
+        if (closes > opens) {
+            let diff = closes - opens;
+            while (diff > 0 && out.endsWith(')')) {
+                out = out.slice(0, -1);
+                tail = ')' + tail;
+                diff--;
+            }
+        }
+        return { core: out, tail };
+    }
+
+    function formatBidiInline(raw) {
+        const text = String(raw == null ? '' : raw);
+        if (!text) return '';
+        // If string contains no Latin letters, keep lightweight arrow handling and escape
+        if (!/[A-Za-zÄÖÜäöüß]/.test(text)) {
+            return esc(text).replace(/[→←]/g, '<span class="bidi-arrow" aria-hidden="true">←</span>');
+        }
+        // Match parenthesized Latin lists (e.g. "(Kasus: Nominativ, Akkusativ, Dativ)") OR German/Latin runs including formulas
+        // Never swallow Persian characters (\u0600-\u06FF except optional trailing ؟ directly after a German word)
+        const re = /\([A-Za-zÄÖÜäöüß][A-Za-zÄÖÜäöüß0-9_'"’+\-=,:;\/\s–?!]*[:,][A-Za-zÄÖÜäöüß0-9_'"’+\-=,:;\/\s–?!]+\)|(?<![A-Za-zÄÖÜäöüß])(?:-[A-Za-zÄÖÜäöüß]+|[A-Za-zÄÖÜäöüß][A-Za-zÄÖÜäöüß0-9_'"’\/\-–]*(?:\s*(?:\+|=|,|\/|-|–|\.{3})\s*[A-Za-zÄÖÜäöüß0-9_'"’\/\-–]+|\s+[A-Za-zÄÖÜäöüß][A-Za-zÄÖÜäöüß0-9_'"’\/\-–]*|\s*\([A-Za-zÄÖÜäöüß0-9+\-\s\/]+\)|[?!]|\u061F(?![A-Za-z\u0600-\u06FF]))*)/g;
+
+        let out = '';
+        let last = 0;
+        let m;
+        const renderRtlChunk = (chunk) => {
+            if (!chunk) return '';
+            // Replace horizontal arrows (including right-pointing emoji) between RTL segments with a clean RTL-pointing arrow
+            return esc(chunk).replace(/\s*(?:→|➡️|➡)\s*/g, ' <span class="bidi-arrow" aria-hidden="true">←</span> ');
+        };
+
+        while ((m = re.exec(text)) !== null) {
+            out += renderRtlChunk(text.slice(last, m.index));
+            const rawMatch = m[0];
+            const { core, tail } = _trimBalancedTrailing(rawMatch);
+            if (!core) {
+                out += renderRtlChunk(rawMatch);
+            } else {
+                // Convert Persian question mark directly glued to a German word (e.g. Wohin؟) into German ?
+                const cleanCore = core.replace(/\u061F$/, '?');
+                const innerCheck = cleanCore.startsWith('(') && cleanCore.endsWith(')') ? cleanCore : cleanCore;
+                const cls = _bidiTokenClass(innerCheck);
+                if (cleanCore.startsWith('(') && cleanCore.endsWith(')')) {
+                    out += `(<bdi class="de-inline${cls}" dir="ltr">${esc(cleanCore.slice(1, -1).trim())}</bdi>)`;
+                } else {
+                    out += `<bdi class="de-inline${cls}" dir="ltr">${esc(cleanCore)}</bdi>`;
+                }
+                if (tail) out += renderRtlChunk(tail);
+            }
+            last = re.lastIndex;
+        }
+        out += renderRtlChunk(text.slice(last));
+        return out;
+    }
+
+    function _renderCompareCard(wrong, right, note) {
+        return `<div class="bidi-compare">
+          <div class="bidi-compare-row wrong"><span class="bidi-mark" aria-hidden="true">❌</span><bdi class="bidi-de" dir="ltr">${esc(wrong.trim())}</bdi></div>
+          <div class="bidi-compare-arrow" aria-hidden="true">↓</div>
+          <div class="bidi-compare-row right"><span class="bidi-mark" aria-hidden="true">✅</span><bdi class="bidi-de" dir="ltr">${esc(right.trim())}</bdi></div>
+          ${note ? `<div class="bidi-compare-note">💡 ${formatBidiInline(note.trim())}</div>` : ''}
+        </div>`;
+    }
+
+    function formatBidi(raw) {
+        const text = String(raw == null ? '' : raw).trim();
+        if (!text) return '';
+        const cleaned = text.replace(/^⚠️\s*/, '').trim();
+
+        // Pattern A: "wrong ❌ → right ✅ (optional note)"
+        let m = cleaned.match(/^(.+?)\s*❌\s*(?:→|->)\s*(.+?)\s*✅(?:\s*\(([\s\S]+)\))?\s*$/);
+        if (m) return _renderCompareCard(m[1], m[2], m[3] || '');
+
+        // Pattern B: "right ✅ (نه wrong ❌)"
+        m = cleaned.match(/^(.+?)\s*✅\s*\(\s*نه\s+(.+?)\s*❌\s*\)\s*(.*)$/);
+        if (m) return _renderCompareCard(m[2], m[1], (m[3] || '').replace(/^\((.*)\)$/, '$1'));
+
+        // Pattern C: "wrong ❌ ← right ✅ (optional note)" (just in case arrow reversed)
+        m = cleaned.match(/^(.+?)\s*❌\s*←\s*(.+?)\s*✅(?:\s*\(([\s\S]+)\))?\s*$/);
+        if (m) return _renderCompareCard(m[1], m[2], m[3] || '');
+
+        // Multi-line text
+        if (text.includes('\n')) {
+            return text.split(/\n+/).map(line => `<div class="bidi-line">${formatBidiInline(line.trim())}</div>`).join('');
+        }
+        return formatBidiInline(text);
+    }
+
+    function formatBidiProse(raw) {
+        const text = String(raw == null ? '' : raw).trim();
+        if (!text) return '';
+        // Split on sentence boundaries while keeping abbreviations, ellipses (...), and numbered lists (1. / ۱.) intact
+        const parts = text
+            .split(/(?<=[.؟!])\s+(?=[اآ-یA-Za-zÄÖÜäöüß])/g)
+            .reduce((acc, seg) => {
+                if (acc.length && /(?:^|\s)(?:\d|[۰-۹]|\.\.)\.$/.test(acc[acc.length - 1])) {
+                    acc[acc.length - 1] += ' ' + seg;
+                } else {
+                    acc.push(seg);
+                }
+                return acc;
+            }, []);
+        if (parts.length <= 1) return formatBidiInline(text);
+        return `<div class="bidi-prose">${parts.map(p => `<div class="bidi-prose-line">${formatBidiInline(p)}</div>`).join('')}</div>`;
+    }
+
+    function formatBidiFormula(raw) {
+        const text = String(raw == null ? '' : raw).trim();
+        if (!text) return '';
+        const parts = text.split(/\s*\+\s*/).filter(Boolean);
+        if (parts.length > 1) {
+            return `<div class="gx-structure-formula" dir="ltr">${parts.map(p => `<span class="gx-formula-chip${_bidiTokenClass(p)}">${esc(p)}</span>`).join('<span class="gx-formula-plus">+</span>')}</div>`;
+        }
+        return `<div class="gx-structure-formula" dir="ltr"><span class="gx-formula-chip">${esc(text)}</span></div>`;
+    }
+
+    function formatQuizPrompt(raw) {
+        const text = String(raw == null ? '' : raw).trim();
+        if (!text) return { main: '', hint: '' };
+        const m = text.match(/^(.*?)\s*\(([^()]+)\)\s*$/);
+        if (m) {
+            return { main: m[1].trim(), hint: m[2].trim() };
+        }
+        return { main: text, hint: '' };
+    }
+
     function toast(msg, type) {
         const t = document.getElementById('toast');
         if (!t) return;
@@ -344,12 +503,17 @@
     }
 
     function getWordType(w) {
-        const art = w.art || '–';
-        if (['der', 'die', 'das'].includes(art)) return { type: 'noun', label: 'اسم', icon: '📦' };
-        if (art === 'Verb') return { type: 'verb', label: 'فعل', icon: '⚡' };
-        if (art === 'Adj') return { type: 'adj', label: 'صفت', icon: '🎨' };
-        if (art === 'Adv') return { type: 'adj', label: 'قید', icon: '💫' };
-        return { type: 'other', label: 'نامشخص', icon: '❓' };
+        const art = (w.art || '–').toString();
+        const cat = (w.category || '').toString().toLowerCase();
+        if (['der', 'die', 'das'].includes(art) || cat === 'noun') return { type: 'noun', label: 'اسم', icon: '📦' };
+        if (art === 'Verb' || cat === 'verb') return { type: 'verb', label: 'فعل', icon: '⚡' };
+        if (art === 'Adj' || cat === 'adj') return { type: 'adj', label: 'صفت', icon: '🎨' };
+        if (art === 'Adv' || cat === 'adv') return { type: 'adj', label: 'قید', icon: '💫' };
+        if (art === 'prep' || cat === 'prep') return { type: 'other', label: 'حرف اضافه', icon: '🔗' };
+        if (art === 'pron' || cat === 'pron') return { type: 'other', label: 'ضمیر', icon: '👤' };
+        if (art === 'phrase' || cat === 'phrase') return { type: 'other', label: 'عبارت', icon: '💬' };
+        if (art === 'conj' || cat === 'conj') return { type: 'other', label: 'حرف ربط', icon: '🔀' };
+        return { type: 'other', label: 'سایر', icon: '🏷️' };
     }
 
     // وضعیت استاندارد لغت در تمام بخش‌های برنامه فقط یکی از این چهار مقدار است.
@@ -374,7 +538,7 @@
         const m = {
             mean: '🔤 معنی', sentence: '📝 جمله', typing: '⌨️ تایپ',
             listening: '🎧 شنیداری', article: '🔤 جنسیت', plural: '📚 جمع',
-            grammar: '📘 گرامر'
+            grammar: '📘 گرامر', 'lesson-quiz': '🎓 آزمون درس', exercises: '✍️ تمرین درس'
         };
         return m[mode] || mode;
     }
@@ -539,7 +703,12 @@
                 audio: (l.audio || '').toString(),
                 heart: !!l.heart,
                 star: !!l.star,
-                fire: !!l.fire
+                fire: !!l.fire,
+                wordByWord: Array.isArray(l.wordByWord) ? l.wordByWord : [],
+                structure: l.structure || null,
+                grammarPoints: Array.isArray(l.grammarPoints) ? l.grammarPoints : [],
+                grammarLevel: l.grammarLevel || null,
+                lessonIntroduced: l.lessonIntroduced || null
             })) : [],
             audio: (raw.audio || '').toString(),
             coverImage: (raw.coverImage || '').toString(),
@@ -577,9 +746,12 @@
         if (!title) return null;
         const rawLetterType = String(raw.type || '').toLowerCase();
         const topic = (raw.topic || '').toString();
-        const isFormalLetter = raw.id === 'letter-l8-formal' ||
+        const isInformalByTitle = /informell/i.test(title) || /غیررسمی/.test(title) || /غیررسمی/.test(topic);
+        const isFormalLetter = !isInformalByTitle && (
+            raw.id === 'letter-l8-formal' ||
             rawLetterType === 'formal' || rawLetterType === 'letter-formal' ||
-            /formelle\s+e-?mail/i.test(title) || /ایمیل رسمی/.test(topic);
+            /formelle\s+e-?mail/i.test(title) || /ایمیل رسمی/.test(topic)
+        );
         return {
             id: raw.id || uid(),
             title,
@@ -2356,6 +2528,9 @@
         const nounCount = words.filter(w => ['der', 'die', 'das'].includes(w.art)).length;
         const pluralCount = words.filter(w => w.plural && w.plural !== '–').length;
         const grammarCount = getGrammar().length;
+        const lessonObj = getLesson();
+        const lessonQuiz = (lessonObj && lessonObj.quiz && Array.isArray(lessonObj.quiz.questions) && lessonObj.quiz.questions.length) ? lessonObj.quiz : null;
+        const lessonExercises = (lessonObj && Array.isArray(lessonObj.exercises) && lessonObj.exercises.length) ? lessonObj.exercises : [];
         const due = getDueWords();
         const lessonHistory = (state.quizHistory || [])
             .filter(h => h.lessonId === state.activeLessonId)
@@ -2424,6 +2599,20 @@
             <div class="mode-desc">${grammarCount} نکته</div>
             ${renderModeStatsBadge('grammar')}
           </div>` : ''}
+        ${lessonQuiz ? `
+          <div class="quiz-mode-card mode-lesson-quiz" data-quiz-mode="lesson-quiz">
+            <span class="mode-icon">🎓</span>
+            <div class="mode-title">${esc(lessonQuiz.title || 'آزمون درس')}</div>
+            <div class="mode-desc">${lessonQuiz.questions.length} سوال${lessonQuiz.passScore ? ` · قبولی ${lessonQuiz.passScore}%` : ''}</div>
+            ${renderModeStatsBadge('lesson-quiz')}
+          </div>` : ''}
+        ${lessonExercises.length ? `
+          <div class="quiz-mode-card mode-exercises" data-quiz-mode="exercises">
+            <span class="mode-icon">✍️</span>
+            <div class="mode-title">تمرین‌های درس</div>
+            <div class="mode-desc">${lessonExercises.length} تمرین</div>
+            ${renderModeStatsBadge('exercises')}
+          </div>` : ''}
       </div>
       ${badCount > 0 ? `
         <div style="text-align:center;margin-top:16px;">
@@ -2466,6 +2655,43 @@
             startGrammarQuiz();
             return;
         }
+        if (mode === 'lesson-quiz' || mode === 'exercises') {
+            const lesson = getLesson();
+            const grammarList = getGrammar();
+            const isLessonQuiz = mode === 'lesson-quiz';
+            const rawItems = isLessonQuiz
+                ? ((lesson && lesson.quiz && Array.isArray(lesson.quiz.questions)) ? lesson.quiz.questions : [])
+                : ((lesson && Array.isArray(lesson.exercises)) ? lesson.exercises : []);
+            if (!rawItems.length) { toast(isLessonQuiz ? 'آزمونی برای این درس نیست' : 'تمرینی برای این درس نیست', 'warning'); return; }
+            quizState.mode = mode;
+            quizState.passScore = isLessonQuiz ? (lesson.quiz.passScore || null) : null;
+            quizState.questions = rawItems.map(item => {
+                const gObj = item.grammarId ? grammarList.find(g => g.id === item.grammarId) : null;
+                const hasOpts = Array.isArray(item.options) && item.options.length >= 2;
+                return {
+                    type: hasOpts ? 'lesson-mcq' : 'lesson-fill',
+                    question: item.question || '',
+                    options: hasOpts ? item.options.slice() : [],
+                    correct: (item.answer || '').toString(),
+                    explanation: item.explanation || '',
+                    grammarTitle: gObj ? gObj.title : ''
+                };
+            }).filter(q => q.question && q.correct);
+            if (!quizState.questions.length) { toast('سوال معتبری پیدا نشد', 'warning'); return; }
+            quizState.index = 0;
+            quizState.correct = 0;
+            quizState.wrong = 0;
+            quizState.wrongWords = [];
+            quizState.answered = false;
+            quizState.startedAt = Date.now();
+            document.getElementById('quizHome').classList.add('hidden');
+            document.getElementById('quizSession').classList.remove('hidden');
+            document.getElementById('quizReport').classList.add('hidden');
+            document.getElementById('quizSession').classList.add('quiz-question-fullscreen');
+            renderQuizQuestionNew();
+            return;
+        }
+        quizState.passScore = null;
         let words = getWords().slice();
         if (onlyBad) words = words.filter(w => normalizeStatus(w) === 'bad');
         if (mode === 'sentence') words = words.filter(w => w.ex && w.ex.trim());
@@ -2601,7 +2827,7 @@
     <div class="panel">
       <div class="quiz-session-header">
         <div class="quiz-progress-info">
-          <span class="q-num">${quizState.index + 1} / ${total}</span>
+          <span class="q-num" dir="ltr">${quizState.index + 1} / ${total}</span>
           <span style="color:var(--muted);">${Math.round(progress)}٪</span>
         </div>
         <div class="quiz-score">
@@ -2640,8 +2866,9 @@
         });
         const fb = document.createElement('div');
         fb.className = 'quiz-feedback ' + (isCorrect ? 'correct' : 'wrong');
-        fb.innerHTML = isCorrect ? '✅ آفرین! درست بود' : `❌ اشتباه — جواب درست: <strong>${esc(q.correct)}</strong>`;
-        document.getElementById('quizSession').appendChild(fb);
+        fb.innerHTML = isCorrect ? '✅ آفرین! درست بود' : `❌ اشتباه — جواب درست: <bdi class="de-inline" dir="ltr">${esc(q.correct)}</bdi>`;
+        const qTarget = document.querySelector('#quizSession .panel') || document.getElementById('quizSession');
+        qTarget.appendChild(fb);
         const next = document.createElement('button');
         next.className = 'btn btn-primary';
         next.style.cssText = 'margin-top:16px;width:100%;padding:12px;';
@@ -2651,7 +2878,7 @@
             if (quizState.mode === 'grammar') renderGrammarQuizQuestion();
             else renderQuizQuestionNew();
         });
-        document.getElementById('quizSession').appendChild(next);
+        qTarget.appendChild(next);
         setTimeout(() => next.scrollIntoView({ behavior: 'smooth', block: 'center' }), 100);
     }
 
@@ -2735,12 +2962,40 @@
       <div class="quiz-options">
         ${q.options.map(o => `<button class="quiz-opt" data-qopt="${esc(o)}">${esc(o)}</button>`).join('')}
       </div>`;
+        } else if (q.type === 'lesson-mcq') {
+            const qp = formatQuizPrompt(q.question);
+            questionHtml = `
+      <div class="quiz-question-box">
+        ${q.grammarTitle ? `<div class="quiz-grammar-badge">📘 ${formatBidiInline(q.grammarTitle)}</div>` : ''}
+        <div class="quiz-sentence-with-speak">
+          ${germanSpeakBtn(qp.main.replace(/_+/g, ' '), { size: 'md', title: 'پخش جمله' })}
+          <div class="quiz-sentence" style="margin:0;direction:ltr;">${esc(qp.main)}</div>
+        </div>
+        ${qp.hint ? `<div class="quiz-hint-pill" dir="auto">${formatBidiInline(qp.hint)}</div>` : ''}
+      </div>
+      <div class="quiz-options">
+        ${q.options.map(o => `<button class="quiz-opt" data-qopt="${esc(o)}" dir="auto">${esc(o)}</button>`).join('')}
+      </div>`;
+        } else if (q.type === 'lesson-fill') {
+            const qp = formatQuizPrompt(q.question);
+            questionHtml = `
+      <div class="quiz-question-box">
+        ${q.grammarTitle ? `<div class="quiz-grammar-badge">📘 ${formatBidiInline(q.grammarTitle)}</div>` : ''}
+        <div style="text-align:center;font-size:12px;color:var(--muted);margin-bottom:8px;">جای خالی را پر کن</div>
+        <div class="quiz-sentence-with-speak">
+          ${germanSpeakBtn(qp.main.replace(/_+/g, ' '), { size: 'md', title: 'پخش جمله' })}
+          <div class="quiz-sentence" style="margin:0;direction:ltr;">${esc(qp.main)}</div>
+        </div>
+        ${qp.hint ? `<div class="quiz-hint-pill" dir="auto">${formatBidiInline(qp.hint)}</div>` : ''}
+        <input type="text" class="quiz-typing-input" id="quizTypingInput" placeholder="پاسخ را تایپ کن..." dir="ltr" autocomplete="off">
+        <button class="btn btn-primary" id="quizCheckBtn" style="width:100%;margin-top:12px;padding:12px;">✅ بررسی جواب</button>
+      </div>`;
         }
         session.innerHTML = `
     <div class="panel">
       <div class="quiz-session-header">
         <div class="quiz-progress-info">
-          <span class="q-num">${quizState.index + 1} / ${total}</span>
+          <span class="q-num" dir="ltr">${quizState.index + 1} / ${total}</span>
           <span style="color:var(--muted);">${Math.round(progress)}٪</span>
         </div>
         <div class="quiz-score">
@@ -2760,7 +3015,7 @@
     </div>`;
         document.getElementById('quizExitBtn').addEventListener('click', backToQuizHome);
         document.getElementById('quizAutoPlayToggleSession')?.addEventListener('click', toggleAutoPlayQuiz);
-        if (q.type === 'typing') {
+        if (q.type === 'typing' || q.type === 'lesson-fill') {
             const input = document.getElementById('quizTypingInput');
             const checkBtn = document.getElementById('quizCheckBtn');
             if (q.mode === 'listening') {
@@ -2800,8 +3055,8 @@
         if (quizState.answered) return;
         quizState.answered = true;
         const isCorrect = germanEquals(selected, q.correct);
-        if (isCorrect) { quizState.correct++; reviewWord(q.word, 'good'); }
-        else { quizState.wrong++; quizState.wrongWords.push(q.word); reviewWord(q.word, 'bad'); }
+        if (isCorrect) { quizState.correct++; if (q.word) reviewWord(q.word, 'good'); }
+        else { quizState.wrong++; if (q.word) { quizState.wrongWords.push(q.word); reviewWord(q.word, 'bad'); } }
         document.querySelectorAll('[data-qopt]').forEach(btn => {
             btn.disabled = true;
             if (germanEquals(btn.dataset.qopt, q.correct)) btn.classList.add('correct');
@@ -2809,14 +3064,16 @@
         });
         const fb = document.createElement('div');
         fb.className = 'quiz-feedback ' + (isCorrect ? 'correct' : 'wrong');
-        fb.innerHTML = isCorrect ? '✅ آفرین! درست بود' : `❌ اشتباه — جواب درست: <strong>${esc(q.correct)}</strong>`;
-        document.getElementById('quizSession').appendChild(fb);
+        fb.innerHTML = (isCorrect ? '✅ آفرین! درست بود' : `❌ اشتباه — جواب درست: <bdi class="de-inline" dir="ltr">${esc(q.correct)}</bdi>`)
+            + (q.explanation ? `<div class="quiz-explanation-box bidi-box-row"><span class="bidi-box-icon" aria-hidden="true">💡</span><div class="bidi-box-body">${formatBidiProse(q.explanation)}</div></div>` : '');
+        const qTarget = document.querySelector('#quizSession .panel') || document.getElementById('quizSession');
+        qTarget.appendChild(fb);
         const next = document.createElement('button');
         next.className = 'btn btn-primary';
         next.style.cssText = 'margin-top:16px;width:100%;padding:12px;';
         next.textContent = 'سوال بعدی ➡️';
         next.addEventListener('click', () => { quizState.index++; renderQuizQuestionNew(); });
-        document.getElementById('quizSession').appendChild(next);
+        qTarget.appendChild(next);
         setTimeout(() => next.scrollIntoView({ behavior: 'smooth', block: 'center' }), 100);
     }
 
@@ -2826,22 +3083,24 @@
         const isCorrect = germanEquals(userAnswer, q.correct);
         quizState.answered = true;
         input.disabled = true;
-        if (isCorrect) { quizState.correct++; reviewWord(q.word, 'good'); input.classList.add('correct'); }
-        else { quizState.wrong++; quizState.wrongWords.push(q.word); reviewWord(q.word, 'bad'); input.classList.add('wrong'); }
+        if (isCorrect) { quizState.correct++; if (q.word) reviewWord(q.word, 'good'); input.classList.add('correct'); }
+        else { quizState.wrong++; if (q.word) { quizState.wrongWords.push(q.word); reviewWord(q.word, 'bad'); } input.classList.add('wrong'); }
         const fb = document.createElement('div');
         fb.className = 'quiz-feedback ' + (isCorrect ? 'correct' : 'wrong');
-        fb.innerHTML = isCorrect
-            ? `✅ آفرین! — <strong style="direction:ltr;">${esc(q.correct)}</strong>`
-            : `❌ اشتباه — جواب درست: <strong style="direction:ltr;">${esc(q.correct)}</strong>
-       <div style="font-size:12px;opacity:0.8;margin-top:6px;">جواب تو: <span dir="ltr">${esc(userAnswer || '(خالی)')}</span></div>`;
-        document.getElementById('quizSession').appendChild(fb);
+        fb.innerHTML = (isCorrect
+            ? `✅ آفرین! — <bdi class="de-inline" dir="ltr">${esc(q.correct)}</bdi>`
+            : `❌ اشتباه — جواب درست: <bdi class="de-inline" dir="ltr">${esc(q.correct)}</bdi>
+       <div style="font-size:12px;opacity:0.85;margin-top:6px;">جواب تو: <bdi dir="ltr">${esc(userAnswer || '(خالی)')}</bdi></div>`)
+            + (q.explanation ? `<div class="quiz-explanation-box bidi-box-row"><span class="bidi-box-icon" aria-hidden="true">💡</span><div class="bidi-box-body">${formatBidiProse(q.explanation)}</div></div>` : '');
+        const qTarget = document.querySelector('#quizSession .panel') || document.getElementById('quizSession');
+        qTarget.appendChild(fb);
         document.getElementById('quizCheckBtn').style.display = 'none';
         const next = document.createElement('button');
         next.className = 'btn btn-primary';
         next.style.cssText = 'margin-top:16px;width:100%;padding:12px;';
         next.textContent = 'سوال بعدی ➡️';
         next.addEventListener('click', () => { quizState.index++; renderQuizQuestionNew(); });
-        document.getElementById('quizSession').appendChild(next);
+        qTarget.appendChild(next);
     }
 
     // ═══════════════════════════════════════════════════════════════════
@@ -2881,6 +3140,7 @@
       <div class="quiz-report-badge ${badge}">${badgeText}</div>
       <div class="quiz-report-score">${pct}%</div>
       <div style="font-size:14px;color:var(--muted);">${quizState.correct} از ${total} پاسخ درست</div>
+      ${quizState.passScore ? `<div class="quiz-pass-badge ${pct >= quizState.passScore ? 'passed' : 'failed'}">${pct >= quizState.passScore ? '✅ قبول شدی!' : '⚠️ نیاز به تمرین'} (حد نصاب: ${quizState.passScore}%)</div>` : ''}
     </div>
     <div class="quiz-report-stats">
       <div class="quiz-report-stat correct-stat"><span class="stat-num">${quizState.correct}</span><span class="stat-lbl">✅ درست</span></div>
@@ -2982,16 +3242,16 @@
             html += `<div class="grammar-accordion-item ${isExpanded ? 'expanded' : ''}" data-grammar-id="${g.id}">
         <div class="grammar-accordion-header" data-toggle-grammar="${g.id}">
           <span class="grammar-priority-badge">${g.priority || 1}</span>
-          <h4 class="grammar-accordion-title">${esc(g.title)}</h4>
+          <h4 class="grammar-accordion-title">${formatBidiInline(g.title)}</h4>
           ${isSeen ? '<span class="grammar-seen-badge">✅</span>' : ''}
           <span class="grammar-accordion-arrow">${isExpanded ? '▲' : '▼'}</span>
         </div>
         <div class="grammar-accordion-body">
-          <div class="grammar-explanation">${esc(g.explanation || '')}</div>
+          <div class="grammar-explanation">${formatBidiProse(g.explanation || '')}</div>
           ${(g.rules && g.rules.length) ? `
             <div class="grammar-section">
               <div class="grammar-section-title">📌 قوانین</div>
-              <ul class="grammar-rules">${g.rules.map(r => `<li>${esc(r)}</li>`).join('')}</ul>
+              <ul class="grammar-rules">${g.rules.map(r => `<li>${formatBidi(r)}</li>`).join('')}</ul>
             </div>` : ''}
           ${(g.examples && g.examples.length) ? `
             <div class="grammar-section">
@@ -3006,8 +3266,26 @@
           ${(g.commonMistakes && g.commonMistakes.length) ? `
             <div class="grammar-section">
               <div class="grammar-section-title">⚠️ اشتباهات رایج</div>
-              <ul class="grammar-mistakes">${g.commonMistakes.map(m => `<li>${esc(m)}</li>`).join('')}</ul>
+              <ul class="grammar-mistakes">${g.commonMistakes.map(m => `<li class="grammar-mistake-item">${formatBidi(m)}</li>`).join('')}</ul>
             </div>` : ''}
+          ${(() => {
+            const linkedEx = (lesson && Array.isArray(lesson.exercises)) ? lesson.exercises.filter(ex => ex && ex.grammarId === g.id) : [];
+            if (!linkedEx.length) return '';
+            return `<div class="grammar-section">
+              <div class="grammar-section-title">✍️ تمرین‌های مرتبط (${linkedEx.length})</div>
+              <div class="grammar-exercises-list">${linkedEx.map(ex => {
+                const qp = formatQuizPrompt(ex.question || '');
+                return `<div class="grammar-ex-card">
+                  <div class="grammar-ex-q-row">
+                    <div class="grammar-ex-q" dir="ltr">${esc(qp.main)}</div>
+                    ${qp.hint ? `<span class="grammar-ex-hint" dir="auto">${formatBidiInline(qp.hint)}</span>` : ''}
+                  </div>
+                  ${ex.answer ? `<div class="grammar-ex-a">✅ پاسخ: <bdi class="de-inline" dir="ltr">${esc(ex.answer)}</bdi></div>` : ''}
+                  ${ex.explanation ? `<div class="grammar-ex-exp bidi-box-row"><span class="bidi-box-icon" aria-hidden="true">💡</span><div class="bidi-box-body">${formatBidiProse(ex.explanation)}</div></div>` : ''}
+                </div>`;
+              }).join('')}</div>
+            </div>`;
+          })()}
           <button class="btn btn-sm btn-success grammar-mark-seen" data-mark-seen="${g.id}">${isSeen ? '✅ دیده شد' : '👁 علامت‌گذاری به‌عنوان دیده‌شده'}</button>
         </div>
       </div>`;
@@ -3104,19 +3382,33 @@
         });
 
         extraVerbs.forEach(v => {
-            if (!v || !v.verb) return;
-            const conj = v.conjugation || {};
-            const hasConj = formsOrder.some(f => conj[f.key] && String(conj[f.key]).trim());
+            if (!v) return;
+            const titleVerb = (v.infinitive || v.verb || '').toString().trim();
+            if (!titleVerb) return;
+            const presentConj = v.present || v.conjugation || {};
+            const pastConj = v.past || {};
+            const hasPresent = formsOrder.some(f => presentConj[f.key] && String(presentConj[f.key]).trim());
+            const hasPast = formsOrder.some(f => pastConj[f.key] && String(pastConj[f.key]).trim());
+            const typeMap = { strong: 'بی‌قاعده (strong)', weak: 'باقاعده (weak)', mixed: 'ترکیبی (mixed)', irregular: 'بی‌قاعده' };
+            const typeCls = v.type ? `type-${esc(String(v.type).toLowerCase())}` : '';
             html += `<div class="verb-card">
         <div class="verb-card-header">
-          <span class="verb-word">${esc(v.verb)}</span>
-          ${germanSpeakBtn(v.verb, { size: 'sm', title: 'پخش مصدر' })}
+          <span class="verb-word">${esc(titleVerb)}</span>
+          ${germanSpeakBtn(titleVerb, { size: 'sm', title: 'پخش مصدر' })}
           <span class="verb-meaning">${esc(v.fa || '')}</span>
         </div>`;
-            if (hasConj) {
-                html += `<div class="verb-conj-grid">`;
+            if (v.type || v.isSeparable !== undefined || v.perfect) {
+                html += `<div class="verb-badges-row">`;
+                if (v.type) html += `<span class="verb-meta-badge ${typeCls}">${esc(typeMap[v.type] || v.type)}</span>`;
+                if (v.isSeparable === true) html += `<span class="verb-meta-badge separable">✂️ جداشدنی</span>`;
+                else if (v.isSeparable === false) html += `<span class="verb-meta-badge">غیرجداشدنی</span>`;
+                if (v.perfect) html += `<span class="verb-meta-badge perfect">Perfekt: ${esc(v.perfect)} ${germanSpeakBtn(v.perfect, { size: 'xs', title: 'پخش ماضی نقلی' })}</span>`;
+                html += `</div>`;
+            }
+            if (hasPresent) {
+                html += `<div class="verb-tense-title">Präsens (حال ساده)</div><div class="verb-conj-grid">`;
                 formsOrder.forEach(f => {
-                    const val = conj[f.key];
+                    const val = presentConj[f.key];
                     if (val && String(val).trim()) {
                         html += `<div class="verb-conj-cell">
               <span class="verb-pronoun">${esc(f.label)}</span>
@@ -3127,8 +3419,31 @@
                 });
                 html += `</div>`;
             }
-            if (v.example) {
-                html += `<div class="verb-example">${renderSentenceWithAudio(v.example, '', '', { className: 'verb-example' })}</div>`;
+            if (hasPast) {
+                html += `<div class="verb-tense-title">Präteritum (گذشته ساده)</div><div class="verb-conj-grid">`;
+                formsOrder.forEach(f => {
+                    const val = pastConj[f.key];
+                    if (val && String(val).trim()) {
+                        html += `<div class="verb-conj-cell">
+              <span class="verb-pronoun">${esc(f.label)}</span>
+              <span class="verb-form">${esc(val)}</span>
+              ${germanSpeakBtn(val, { size: 'xs', title: 'پخش' })}
+            </div>`;
+                    }
+                });
+                html += `</div>`;
+            }
+            if (Array.isArray(v.examples) && v.examples.length) {
+                html += `<div class="verb-examples-list">${v.examples.map(ex => {
+                    const de = typeof ex === 'string' ? ex : (ex && ex.de ? ex.de : '');
+                    const fa = typeof ex === 'string' ? '' : (ex && ex.fa ? ex.fa : '');
+                    return de ? `<div class="verb-example">${renderSentenceWithAudio(de, fa, (ex && ex.audio) || '', { className: 'verb-example', showMarks: false })}</div>` : '';
+                }).join('')}</div>`;
+            } else if (v.example) {
+                html += `<div class="verb-example">${renderSentenceWithAudio(v.example, '', '', { className: 'verb-example', showMarks: false })}</div>`;
+            }
+            if (v.note) {
+                html += `<div class="verb-note-box bidi-box-row"><span class="bidi-box-icon" aria-hidden="true">📝</span><div class="bidi-box-body">${formatBidiProse(v.note)}</div></div>`;
             }
             html += `</div>`;
         });
@@ -3190,10 +3505,15 @@
       </button>`;
         }
         if (showGrammar && sentenceDe && String(sentenceDe).trim()) {
-            actionBtns += `<button class="sentence-action-btn sentence-grammar-btn" 
+            const hasRichGrammar = !!(sentenceObj && (
+                (Array.isArray(sentenceObj.wordByWord) && sentenceObj.wordByWord.length) ||
+                sentenceObj.structure ||
+                (Array.isArray(sentenceObj.grammarPoints) && sentenceObj.grammarPoints.length)
+            ));
+            actionBtns += `<button class="sentence-action-btn sentence-grammar-btn ${hasRichGrammar ? 'has-grammar' : ''}" 
         data-sentence-grammar="${esc(sentenceDe)}" 
         data-sentence-fa="${esc(sentenceFa || '')}"
-        title="📖 ساختار و گرامر جمله">📖</button>`;
+        title="${hasRichGrammar ? '📖 نکته گرامری و تحلیل جمله' : '📖 ساختار و گرامر جمله'}">📖</button>`;
         }
         if (showMarks && sentenceObj) {
             actionBtns += `<button class="sentence-action-btn sentence-mark-btn ${sentenceObj.heart ? 'active-heart' : ''}" 
@@ -3364,7 +3684,8 @@
                             item.type === 'adj' ? 'gx-adj' : 'gx-other';
             html += `<div class="gx-word-item ${typeClass}">
         <div class="gx-word-de">${esc(item.word)}${item.article ? ` <span class="gx-article-badge">${esc(item.article)}</span>` : ''}</div>
-        <div class="gx-word-fa">${esc(item.fa || '—')}</div>
+        <div class="gx-word-fa">${formatBidiInline(item.fa || '—')}</div>
+        ${item.role ? `<div class="gx-word-role" dir="${/[\u0600-\u06FF]/.test(item.role) ? 'auto' : 'ltr'}">${esc(item.role)}</div>` : ''}
         ${item.case ? `<div class="gx-word-case">${esc(item.case)}</div>` : ''}
         ${item.form ? `<div class="gx-word-form">${esc(item.form)}</div>` : ''}
       </div>`;
@@ -3376,19 +3697,34 @@
             html += `<div class="gx-section">
         <div class="gx-section-title">📘 ساختار گرامری</div>
         <div class="gx-structure-box">`;
-            if (st.type) html += `<div class="gx-structure-row"><span class="gx-structure-label">نوع جمله:</span><span>${esc(st.type)}</span></div>`;
-            if (st.subject) html += `<div class="gx-structure-row"><span class="gx-structure-label">فاعل:</span><span>${esc(st.subject)}</span></div>`;
-            if (st.verb) html += `<div class="gx-structure-row"><span class="gx-structure-label">فعل:</span><span>${esc(st.verb)}</span></div>`;
-            if (st.object) html += `<div class="gx-structure-row"><span class="gx-structure-label">مفعول:</span><span>${esc(st.object)}</span></div>`;
-            if (st.wordOrder) html += `<div class="gx-structure-row"><span class="gx-structure-label">ترتیب:</span><span>${esc(st.wordOrder)}</span></div>`;
+            if (typeof st === 'string') {
+                if (!/[\u0600-\u06FF]/.test(st)) {
+                    html += formatBidiFormula(st);
+                } else {
+                    html += `<div class="gx-structure-text">${formatBidiProse(st)}</div>`;
+                }
+            } else {
+                if (st.type) html += `<div class="gx-structure-row"><span class="gx-structure-label">نوع جمله:</span><span>${formatBidiInline(st.type)}</span></div>`;
+                if (st.subject) html += `<div class="gx-structure-row"><span class="gx-structure-label">فاعل:</span><span>${formatBidiInline(st.subject)}</span></div>`;
+                if (st.verb) html += `<div class="gx-structure-row"><span class="gx-structure-label">فعل:</span><span>${formatBidiInline(st.verb)}</span></div>`;
+                if (st.object) html += `<div class="gx-structure-row"><span class="gx-structure-label">مفعول:</span><span>${formatBidiInline(st.object)}</span></div>`;
+                if (st.wordOrder) html += `<div class="gx-structure-row"><span class="gx-structure-label">ترتیب:</span><span>${formatBidiInline(st.wordOrder)}</span></div>`;
+            }
             html += `</div></div>`;
         }
 
         if (sentenceObj && Array.isArray(sentenceObj.grammarPoints) && sentenceObj.grammarPoints.length) {
+            const lessonGrammar = lesson && Array.isArray(lesson.grammar) ? lesson.grammar : [];
             html += `<div class="gx-section">
         <div class="gx-section-title">💡 نکات گرامری</div>
         <ul class="gx-points-list">
-          ${sentenceObj.grammarPoints.map(p => `<li>${esc(p)}</li>`).join('')}
+          ${sentenceObj.grammarPoints.map(p => {
+              const gMatch = lessonGrammar.find(g => g.id === p);
+              if (gMatch) {
+                  return `<li class="gx-point-linked"><span class="gx-point-title">${formatBidiInline(gMatch.title)}</span>${gMatch.explanation ? `<div class="gx-point-desc">${formatBidiProse(gMatch.explanation)}</div>` : ''}</li>`;
+              }
+              return `<li>${formatBidiProse(p)}</li>`;
+          }).join('')}
         </ul>
       </div>`;
         }
@@ -3396,22 +3732,26 @@
         if (sentenceObj && sentenceObj.grammarLevel) {
             const gl = sentenceObj.grammarLevel;
             html += `<div class="gx-section">
-        <div class="gx-section-title">🎯 سطح گرامری</div>
-        <div class="gx-level-row">
+        <div class="gx-section-title">🎯 سطح گرامری</div>`;
+            if (typeof gl === 'string') {
+                html += `<span class="gx-level-pill">${esc(gl)}</span>`;
+            } else {
+                html += `<div class="gx-level-row">
           <span class="gx-level-badge ${gl.nominativ ? 'on' : 'off'}">Nominativ</span>
           <span class="gx-level-badge ${gl.akkusativ ? 'on' : 'off'}">Akkusativ</span>
           <span class="gx-level-badge ${gl.dativ ? 'on' : 'off'}">Dativ</span>
           <span class="gx-level-badge ${gl.genitiv ? 'on' : 'off'}">Genitiv</span>
-        </div>
-      </div>`;
+        </div>`;
+            }
+            html += `</div>`;
         }
 
         if (sentenceObj && sentenceObj.lessonIntroduced) {
             html += `<div class="gx-lesson-note">📚 این ساختار در <strong>${esc(sentenceObj.lessonIntroduced)}</strong> معرفی شده</div>`;
         }
 
-        if (!sentenceObj || (!sentenceObj.structure && !sentenceObj.grammarPoints)) {
-            html += `<div class="gx-empty-note">💡 برای توضیح کامل ساختار گرامری این جمله، می‌تونی در JSON فیلدهای <code>wordByWord</code>، <code>structure</code>، <code>grammarPoints</code> رو اضافه کنی.</div>`;
+        if (!sentenceObj || (!sentenceObj.structure && !(sentenceObj.grammarPoints && sentenceObj.grammarPoints.length))) {
+            html += `<div class="gx-empty-note">💡 تحلیل تفصیلی ساختار گرامری این جمله هنوز ثبت نشده است.</div>`;
         }
 
         content.innerHTML = html;
@@ -3644,14 +3984,20 @@
       ${word.plural && word.plural !== '–' ? `<span class="word-view-plural">جمع: ${esc(word.plural)}${germanSpeakBtn(word.plural, { size: 'sm', title: 'پخش جمع' })}</span>` : ''}
     </div>
     ${word.ipa ? `<div class="word-view-ipa">🔊 ${esc(word.ipa)}</div>` : ''}
-    <div class="word-view-fa">${esc(word.fa)}</div>
+    <div class="word-view-fa">${formatBidiInline(word.fa)}</div>
+    ${(word.difficulty || word.category || (Array.isArray(word.tags) && word.tags.length)) ? `
+      <div class="wv-meta-row">
+        ${word.difficulty ? `<span class="wv-meta-chip difficulty">سطح ${esc(word.difficulty)}</span>` : ''}
+        ${word.category ? `<span class="wv-meta-chip category">${esc({ prep: 'حرف اضافه', verb: 'فعل', noun: 'اسم', adv: 'قید', pron: 'ضمیر', adj: 'صفت', phrase: 'عبارت' }[word.category] || word.category)}</span>` : ''}
+        ${(Array.isArray(word.tags) ? word.tags : []).map(t => `<span class="wv-meta-chip tag">#${esc(t)}</span>`).join('')}
+      </div>` : ''}
     <div class="word-view-actions-row">
       <span class="word-type-badge ${wt.type}">${wt.icon} ${wt.label}</span>
       <button class="btn btn-sm btn-primary" id="wvSpeak">🔊 تلفظ</button>
       <button class="btn btn-sm ${word.heart ? 'btn-heart' : ''}" id="wvHeart" style="${word.heart ? 'background:var(--heart-color);color:#fff;' : ''}">${word.heart ? '❤️' : '🤍'} موردعلاقه</button>
       <button class="btn btn-sm ${word.star ? 'btn-star' : ''}" id="wvStar" style="${word.star ? 'background:var(--warning);color:#000;' : ''}">${word.star ? '⭐' : '☆'} مهم</button>
       <button class="btn btn-sm ${word.fire ? 'btn-fire' : ''}" id="wvFire" style="${word.fire ? 'background:var(--fire-color);color:#fff;' : ''}">🔥 خیلی مهم</button>
-      <span class="btn btn-sm" style="background:${st === 'good' ? 'var(--accent)' : st === 'learning' ? 'var(--warning)' : st === 'bad' ? 'var(--danger)' : 'var(--bg-3)'};color:#fff;cursor:default;">${statusLabels[st] || st}</span>
+      <span class="btn btn-sm" style="background:${st === 'good' ? 'var(--accent)' : st === 'learning' ? 'var(--warning)' : st === 'bad' ? 'var(--danger)' : 'var(--bg-3)'};color:${st === 'new' ? 'var(--text)' : st === 'learning' ? '#1a1408' : '#fff'};border:${st === 'new' ? '1px solid var(--border-strong)' : 'none'};cursor:default;">${statusLabels[st] || st}</span>
       <span class="btn btn-sm" style="background:var(--bg-3);cursor:default;">📦 جعبه ${srs.box}</span>
     </div>
     <div class="word-view-media-row">
@@ -3659,15 +4005,16 @@
       <button class="btn btn-sm" id="wvAddAudio" style="background:var(--purple);color:#fff;">🎙 آدیو (${(word.audios || []).length})</button>
     </div>
   `;
-        if (allExamples.length) {
+        const nonContextExamples = allExamples.filter(ex => ex.source !== 'context');
+        if (nonContextExamples.length) {
             html += `<div class="word-view-section" style="border-right-color:var(--warning);">
-      <h4>📚 جملات نمونه (${allExamples.length})</h4>
+      <h4>📚 جملات نمونه (${nonContextExamples.length})</h4>
       <div class="extra-examples-list">
-        ${allExamples.map(ex => {
+        ${nonContextExamples.map(ex => {
                 const sourceBadge = ex.source === 'auto'
                     ? `<span class="ex-source-badge auto">🤖 خودکار</span>`
-                    : ex.source === 'context'
-                        ? `<span class="ex-source-badge context">🎯 بافت</span>`
+                    : ex.source === 'extra'
+                        ? `<span class="ex-source-badge extra">➕ اضافه</span>`
                         : '';
                 return `<div class="extra-example-item ${ex.source === 'main' ? 'main-example' : ''}">
             ${sourceBadge}
@@ -3707,13 +4054,22 @@
     </div>`;
         }
         if (contextExamples.length) {
+            const ctxLabels = {
+                time: '🕒 زمان', place: '📍 مکان', person: '👤 شخص', direction: '🧭 جهت',
+                origin: '🏁 مبدأ', exception: '⚠️ استثنا', transport: '🚗 وسیله نقلیه',
+                purpose: '🎯 هدف', route: '🛣 مسیر', opposition: '↔️ تقابل',
+                absence: '🚫 نبود', movement: '🚶 حرکت', static: '📌 ثابت',
+                city: '🏙 شهر', traffic: '🚦 ترافیک', question: '❓ سؤالی',
+                negative: '🚫 منفی', past: '⏪ گذشته', car: '🚘 ماشین',
+                travel: '✈️ سفر', help: '🤝 کمک', map: '🗺 نقشه', object: '📦 مفعول'
+            };
             html += `<div class="word-view-section" style="border-right-color:var(--info);">
       <h4>🎯 جملات در بافت (${contextExamples.length})</h4>
       <div class="extra-examples-list">
         ${contextExamples.map(ex => {
-                const typeLabel = ex.type === 'question' ? '❓ سؤالی' : ex.type === 'negative' ? '🚫 منفی' : ex.type === 'past' ? '⏪ گذشته' : '';
+                const typeLabel = ex.type ? (ctxLabels[ex.type] || ex.type) : '';
                 return `<div class="extra-example-item">
-            ${typeLabel ? `<div class="context-type">${typeLabel}</div>` : ''}
+            ${typeLabel ? `<div class="context-type">${esc(typeLabel)}</div>` : ''}
             ${renderSentenceWithAudio(ex.de || '', ex.fa || '', ex.audio || '', { className: 'wv-example', showMarks: false })}
           </div>`;
             }).join('')}
@@ -3723,19 +4079,19 @@
         if (word.note) {
             html += `<div class="word-view-section" style="border-right-color:var(--info);">
       <h4>📝 یادداشت</h4>
-      <div style="font-size:14px;line-height:1.7;color:var(--text);">${esc(word.note)}</div>
+      <div class="wv-note-body">${formatBidiProse(word.note)}</div>
     </div>`;
         }
         if (notes.length) {
             html += `<div class="word-view-section" style="border-right-color:var(--warning);">
       <h4>💡 نکات (${notes.length})</h4>
-      <div class="notes-inline-list">${notes.map(n => `<div class="note-inline-item">${esc(n)}</div>`).join('')}</div>
+      <div class="notes-inline-list">${notes.map(n => `<div class="note-inline-item">${formatBidi(n)}</div>`).join('')}</div>
     </div>`;
         }
         if (commonMistakes.length) {
             html += `<div class="word-view-section" style="border-right-color:var(--danger);">
       <h4>⚠️ اشتباهات رایج</h4>
-      <div class="notes-inline-list">${commonMistakes.map(m => `<div class="note-inline-item" style="border-right-color:var(--danger);">${esc(m)}</div>`).join('')}</div>
+      <div class="notes-inline-list">${commonMistakes.map(m => `<div class="note-inline-item mistake-item">${formatBidi(m)}</div>`).join('')}</div>
     </div>`;
         }
         content.innerHTML = html;
@@ -3998,7 +4354,7 @@
       <button class="story-card type-${typeClass}" style="--cover-color:${color};width:100%;" data-content-id="${item.id}" data-content-kind="${item._kind}">
         ${img ? `<img src="${esc(img)}" alt="">` : ''}
         <span class="story-type-badge">${typeLabel}</span>
-        <span class="title">${esc(item.title)}</span>
+        <span class="title" dir="auto">${formatBidiInline(item.title)}</span>
       </button>
       <button class="story-edit-btn" data-edit="${item.id}" data-edit-kind="${item._kind}" title="ویرایش">✏️</button>
       <button class="story-del-btn" data-del-story="${item.id}" data-del-kind="${item._kind}" title="حذف">✕</button>
@@ -4043,10 +4399,11 @@
             title: c.title,
             type: 'chat',
             typeLabel: c.type === 'formal' ? '📱 چت رسمی' : '📱 چت دوستانه',
+            description: c.description || '',
             audio: '',
             coverImage: c.coverImage,
             coverColor: c.coverColor,
-            sentences: c.lines,
+            sentences: c.lines || [],
             itemId: id,
             isChat: true
         });
@@ -4060,6 +4417,7 @@
         renderContentReader({
             title: s.title, type: 'story', typeLabel: '📖 داستان',
             audio: s.audio, coverImage: s.coverImage, coverColor: s.coverColor,
+            wordIds: s.wordIds || [], grammarIds: s.grammarIds || [],
             sentences: s.sentences, itemId: id
         });
     }
@@ -4073,15 +4431,18 @@
         if (l.de) {
             const deLines = l.de.split(/\r?\n/);
             const faLines = (l.fa || '').split(/\r?\n/);
-            deLines.forEach((line, i) => {
-                if (line.trim() || (faLines[i] || '').trim()) {
-                    sentences.push({ id: uid(), de: line.trim(), fa: (faLines[i] || '').trim(), audio: '', heart: false, star: false, fire: false });
-                }
-            });
+            const maxLen = Math.max(deLines.length, faLines.length);
+            for (let i = 0; i < maxLen; i++) {
+                const de = (deLines[i] || '').trim();
+                const fa = (faLines[i] || '').trim();
+                sentences.push({ id: uid(), de, fa, audio: '', heart: false, star: false, fire: false });
+            }
         }
         renderContentReader({
             title: l.title, type: l.type,
             typeLabel: l.type === 'letter-formal' ? '📧 نامه رسمی' : '💌 نامه غیررسمی',
+            topic: l.topic || '',
+            wordIds: l.wordIds || [], grammarIds: l.grammarIds || [],
             audio: l.audio, coverImage: l.coverImage, coverColor: l.coverColor,
             sentences, itemId: id, isLetter: true
         });
@@ -4092,17 +4453,11 @@
         if (!d) return;
         currentStoryId = id;
         repeatCounter = 0;
-        // renderContentReader({
-        //     title: d.title, type: 'dialogue', typeLabel: '💬 دیالوگ',
-        //     audio: d.audio, coverImage: d.coverImage, coverColor: d.coverColor,
-        //     sentences: d.lines, itemId: id, isDialogue: true
-        // });
-
-
         renderContentReader({
             title: d.title, type: 'dialogue', typeLabel: '💬 دیالوگ',
             audio: d.audio, coverImage: d.coverImage, coverColor: d.coverColor,
-            sentences: d.lines.map(l => ({ de: l.de, fa: l.fa, speaker: l.speaker, audio: l.audio || '' })),
+            wordIds: d.wordIds || [], grammarIds: d.grammarIds || [],
+            sentences: d.lines || [],
             itemId: id, isDialogue: true
         });
     }
@@ -4277,6 +4632,7 @@
         if (data.type === 'story') { navItems = getStories(); navKind = 'story'; }
         else if (data.type === 'letter-formal' || data.type === 'letter-informal') { navItems = getLetters(); navKind = 'letter'; }
         else if (data.type === 'dialogue') { navItems = getDialogues(); navKind = 'dialogue'; }
+        else if (data.type === 'chat') { navItems = getChats(); navKind = 'chat'; }
 
         const currentIdx = navItems.findIndex(x => x.id === data.itemId);
         const hasPrev = currentIdx > 0;
@@ -4284,26 +4640,57 @@
 
         let html = `<div class="story-reader-header-row">
       <div class="content-reader-type-badge type-${data.type}">${data.typeLabel}</div>
-      <h2 class="story-reader-title">${esc(data.title)}</h2>
+      <h2 class="story-reader-title" dir="auto">${formatBidiInline(data.title)}</h2>
     </div>`;
+
+        const lessonGrammar = getGrammar();
+        const book = getBook();
+        const allBookWords = book ? (book.lessons || []).flatMap(l => l.words || []) : getWords();
+        const linkedGrammar = (Array.isArray(data.grammarIds) ? data.grammarIds : [])
+            .map(id => lessonGrammar.find(g => g.id === id))
+            .filter(Boolean);
+        const linkedWords = (Array.isArray(data.wordIds) ? data.wordIds : [])
+            .map(id => allBookWords.find(w => w.id === id))
+            .filter(Boolean);
+        if (data.topic || data.description || linkedGrammar.length || linkedWords.length) {
+            const summaryParts = [];
+            if (data.topic) summaryParts.push('موضوع');
+            if (linkedGrammar.length) summaryParts.push(`گرامر (${linkedGrammar.length})`);
+            if (linkedWords.length) summaryParts.push(`لغات (${linkedWords.length})`);
+            const summaryLabel = summaryParts.length ? summaryParts.join(' · ') : 'جزئیات';
+            html += `<details class="reader-meta-box">
+              <summary class="reader-meta-summary"><span>📎 ${esc(summaryLabel)}</span></summary>
+              <div class="reader-meta-body">`;
+            if (data.topic) html += `<div class="reader-topic">🎯 موضوع: ${formatBidiInline(data.topic)}</div>`;
+            if (data.description) html += `<div class="reader-topic">${formatBidiProse(data.description)}</div>`;
+            if (linkedGrammar.length) {
+                html += `<div class="reader-links-row"><span class="reader-links-label">📘 گرامر مرتبط:</span>${linkedGrammar.map(g => `<button type="button" class="reader-link-chip grammar-chip" data-open-grammar-tab="${esc(g.id)}">${formatBidiInline(g.title)}</button>`).join('')}</div>`;
+            }
+            if (linkedWords.length) {
+                html += `<div class="reader-links-row"><span class="reader-links-label">📖 لغات مرتبط:</span>${linkedWords.map(w => `<button type="button" class="reader-link-chip word-chip" data-open-word-id="${esc(w.id)}">${esc(w.art && w.art !== '–' && ['der', 'die', 'das'].includes(w.art) ? w.art + ' ' + w.de : w.de)}</button>`).join('')}</div>`;
+            }
+            html += `</div></details>`;
+        }
 
         if (navItems.length > 1) {
             html += `<div class="story-quick-nav">`;
             navItems.forEach((st, i) => {
-                html += `<button class="story-quick-nav-btn ${st.id === data.itemId ? 'active' : ''}" data-jump-story="${st.id}" data-jump-kind="${navKind}">${i + 1}. ${esc(st.title)}</button>`;
+                html += `<button class="story-quick-nav-btn ${st.id === data.itemId ? 'active' : ''}" data-jump-story="${st.id}" data-jump-kind="${navKind}" dir="auto">${i + 1}. ${formatBidiInline(st.title)}</button>`;
             });
             html += `</div>`;
         }
 
         html += `<div class="story-reader-body-scroll" id="storyScrollBody">`;
-        if (data.isLetter) {
+        if (!Array.isArray(data.sentences) || !data.sentences.length) {
+            html += `<div class="empty">هنوز پیامی یا جمله‌ای برای این بخش در فایل JSON ثبت نشده است.</div>`;
+        } else if (data.isLetter) {
             data.sentences.forEach(sent => {
                 if (!sent.de && !sent.fa) {
                     html += `<div class="letter-paragraph-break"></div>`;
                     return;
                 }
                 html += `<div class="story-sentence letter-line">`;
-                html += renderSentenceWithAudio(sent.de, sent.fa, sent.audio || '', { className: 'reader-sentence' });
+                html += renderSentenceWithAudio(sent.de, sent.fa, sent.audio || '', { className: 'reader-sentence', showMarks: false });
                 html += `</div>`;
             });
         } else if (data.isDialogue) {
@@ -4311,14 +4698,22 @@
                 const speakerClass = sent.speaker === 'A' ? 'speaker-a' : 'speaker-b';
                 html += `<div class="dialogue-line ${speakerClass}">`;
                 if (sent.speaker) html += `<span class="dialogue-speaker">${esc(sent.speaker)}</span>`;
-                html += renderSentenceWithAudio(sent.de, sent.fa, sent.audio || '', { className: 'dialogue-sentence' });
+                html += renderSentenceWithAudio(sent.de, sent.fa, sent.audio || '', { className: 'dialogue-sentence', sentenceObj: sent });
+                html += `</div>`;
+            });
+        } else if (data.isChat) {
+            data.sentences.forEach(sent => {
+                const who = sent.sender || sent.speaker || '';
+                html += `<div class="chat-bubble-line">`;
+                if (who) html += `<div class="story-speaker-label">${esc(who)}</div>`;
+                html += renderSentenceWithAudio(sent.de, sent.fa, sent.audio || '', { className: 'dialogue-sentence', sentenceObj: sent });
                 html += `</div>`;
             });
         } else {
             data.sentences.forEach((sent, i) => {
                 html += `<div class="story-sentence">`;
-                html += `<div style="font-size:11px;color:var(--muted);margin-bottom:4px;">${i + 1}</div>`;
-                html += renderSentenceWithAudio(sent.de, sent.fa, sent.audio || '', { className: 'reader-sentence' });
+                html += `<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;"><span style="font-size:11px;color:var(--muted);">${i + 1}</span>${sent.speaker ? `<span class="story-speaker-label" style="margin:0;">${esc(sent.speaker)}</span>` : ''}</div>`;
+                html += renderSentenceWithAudio(sent.de, sent.fa, sent.audio || '', { className: 'reader-sentence', sentenceObj: sent });
                 html += `</div>`;
             });
         }
@@ -4360,6 +4755,35 @@
 
         body.querySelectorAll('[data-jump-story]').forEach(btn => {
             btn.addEventListener('click', () => openContent(btn.dataset.jumpStory, btn.dataset.jumpKind));
+        });
+        body.querySelectorAll('[data-open-word-id]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const wid = btn.dataset.openWordId;
+                modal.classList.remove('active');
+                document.body.classList.remove('locked');
+                const foundInBook = getBook();
+                if (foundInBook) {
+                    for (const l of (foundInBook.lessons || [])) {
+                        if ((l.words || []).some(w => w.id === wid)) {
+                            if (state.activeLessonId !== l.id) { state.activeLessonId = l.id; save(); renderAll(); populateLessonTargets(); }
+                            break;
+                        }
+                    }
+                }
+                setTimeout(() => openWordView(wid), 100);
+            });
+        });
+        body.querySelectorAll('[data-open-grammar-tab]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const gid = btn.dataset.openGrammarTab;
+                const lesson = getLesson();
+                if (lesson) grammarExpanded[lesson.id + '_' + gid] = true;
+                modal.classList.remove('active');
+                document.body.classList.remove('locked');
+                const tabBtn = document.querySelector('.tab[data-tab="grammar"]');
+                if (tabBtn) tabBtn.click();
+                renderGrammar();
+            });
         });
         const activeNav = body.querySelector('.story-quick-nav-btn.active');
         if (activeNav) {
@@ -8581,8 +9005,12 @@
                 if (!Array.isArray(l.letters)) l.letters = [];
                 l.letters.forEach(letter => {
                     if (!letter || typeof letter !== 'object') return;
-                    // اصلاح نامه رسمی درس ۸ که در JSON قبلی اشتباهاً informal ذخیره شده بود.
-                    if (letter.id === 'letter-l8-formal' || /formelle\s+e-?mail/i.test(String(letter.title || ''))) {
+                    const titleStr = String(letter.title || '');
+                    const topicStr = String(letter.topic || '');
+                    const isInformal = /informell/i.test(titleStr) || /غیررسمی/.test(titleStr) || /غیررسمی/.test(topicStr);
+                    if (isInformal) {
+                        letter.type = 'letter-informal';
+                    } else if (letter.id === 'letter-l8-formal' || /\bformelle\s+e-?mail/i.test(titleStr)) {
                         letter.type = 'letter-formal';
                     } else if (letter.type === 'formal' || letter.type === 'letter-formal') {
                         letter.type = 'letter-formal';
@@ -8659,6 +9087,35 @@
         }
         if (recoveredFromCorrupt) {
             setTimeout(() => toast('⚠️ داده‌های ذخیره‌شده خراب بود؛ یک نسخه‌ی پشتیبان از اون نگه داشته شد.', 'warning'), 600);
+        }
+        bootstrapDefaultBookJson();
+    }
+
+    async function bootstrapDefaultBookJson() {
+        try {
+            const hasRealBook = state.books.some(bk =>
+                (bk.lessons || []).some(l => !l.isSample && ((l.words && l.words.length) || (l.stories && l.stories.length) || (l.grammar && l.grammar.length) || (l.verbs && l.verbs.length)))
+            );
+            if (hasRealBook) return;
+            const res = await fetch('./json/Menschen-A1.2.json', { cache: 'no-cache' });
+            if (!res.ok) return;
+            const raw = await res.json();
+            const book = normalizeBook(raw, 'Menschen');
+            if (!book || !book.lessons || !book.lessons.length) return;
+            // جایگزین کردن فقط کتاب پیش‌فرض خالی تا هیچ داده‌ی کاربری از بین نرود
+            const existingIdx = state.books.findIndex(bk => bk.id === book.id || (bk.name === book.name && bk.level === book.level));
+            if (existingIdx !== -1) state.books[existingIdx] = book;
+            else if (state.books.length === 1 && state.books[0].lessons.every(l => l.isSample)) state.books[0] = book;
+            else state.books.push(book);
+            const firstRealLesson = book.lessons.find(l => !l.isSample) || book.lessons[0];
+            state.activeBookId = book.id;
+            state.activeLessonId = firstRealLesson.id;
+            save();
+            renderAll();
+            populateLessonTargets();
+            showMainApp();
+        } catch (err) {
+            console.warn('Auto-load default JSON skipped:', err);
         }
     }
 
