@@ -5130,15 +5130,6 @@
             if (sentenceObj.heart) badges.push(`<span class="sentence-mini-badge is-mark-heart">❤️</span>`);
             if (sentenceObj.star) badges.push(`<span class="sentence-mini-badge is-mark-star">⭐</span>`);
             if (sentenceObj.fire) badges.push(`<span class="sentence-mini-badge is-mark-fire">🔥</span>`);
-            if (sentenceHasRichGrammar(sentenceObj)) {
-                const wCount = Array.isArray(sentenceObj.wordByWord) ? sentenceObj.wordByWord.length : 0;
-                const gCount = Array.isArray(sentenceObj.grammarPoints) ? sentenceObj.grammarPoints.length : 0;
-                const parts = [];
-                if (wCount) parts.push(`${wCount} کلمه`);
-                if (gCount) parts.push(`${gCount} نکته`);
-                const label = parts.length ? `📖 تحلیل (${parts.join(' · ')})` : '📖 تحلیل کامل';
-                badges.push(`<button type="button" class="sentence-mini-badge is-grammar-rich" ${metaKey ? `data-sentence-grammar="${esc(metaKey)}"` : ''} title="باز کردن ترجمه کلمه‌به‌کلمه و نکات گرامری">${esc(label)}</button>`);
-            }
         }
         const matchedFolders = getFoldersContainingItem(itemInfo);
         matchedFolders.slice(0, 2).forEach(f => {
