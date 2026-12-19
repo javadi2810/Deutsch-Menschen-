@@ -645,6 +645,7 @@
             ex: (raw.ex || raw.example || raw.Beispiel || '').toString(),
             exMean: (raw.exMean || raw.exampleFa || raw.beispielFa || '').toString(),
             exAudio: (raw.exAudio || raw.exampleAudio || '').toString(),
+            exAnalysis: (raw.exAnalysis && typeof raw.exAnalysis === 'object') ? raw.exAnalysis : null,
             note: (raw.note || '').toString(),
             notes: Array.isArray(raw.notes) ? raw.notes : [],
             collocations: Array.isArray(raw.collocations) ? raw.collocations : [],
@@ -788,7 +789,12 @@
                 audio: (l.audio || l.audioUrl || '').toString(),
                 heart: !!l.heart,
                 star: !!l.star,
-                fire: !!l.fire
+                fire: !!l.fire,
+                wordByWord: Array.isArray(l.wordByWord) ? l.wordByWord : [],
+                structure: l.structure || null,
+                grammarPoints: Array.isArray(l.grammarPoints) ? l.grammarPoints : [],
+                grammarLevel: l.grammarLevel || null,
+                lessonIntroduced: l.lessonIntroduced || null
             })).filter(l => l.de || l.fa) : []
         };
     }
@@ -815,6 +821,24 @@
             grammarIds: Array.isArray(raw.grammarIds) ? raw.grammarIds : [],
             de: (raw.de || '').toString(),
             fa: (raw.fa || '').toString(),
+            sentences: Array.isArray(raw.sentences) ? raw.sentences.map(s => {
+                if (!s || typeof s !== 'object') return null;
+                return {
+                    id: s.id || uid(),
+                    de: (s.de || s.german || '').toString(),
+                    fa: (s.fa || s.persian || s.translation || '').toString(),
+                    audio: (s.audio || s.audioUrl || '').toString(),
+                    speaker: (s.speaker || '').toString(),
+                    heart: !!s.heart,
+                    star: !!s.star,
+                    fire: !!s.fire,
+                    wordByWord: Array.isArray(s.wordByWord) ? s.wordByWord : [],
+                    structure: s.structure || null,
+                    grammarPoints: Array.isArray(s.grammarPoints) ? s.grammarPoints : [],
+                    grammarLevel: s.grammarLevel || null,
+                    lessonIntroduced: s.lessonIntroduced || null
+                };
+            }).filter(Boolean) : [],
             coverImage: (raw.coverImage || '').toString(),
             coverColor: safeCoverColor(raw.coverColor)
         };
@@ -838,7 +862,12 @@
                 audio: (e.audio || '').toString(),
                 heart: !!e.heart,
                 star: !!e.star,
-                fire: !!e.fire
+                fire: !!e.fire,
+                wordByWord: Array.isArray(e.wordByWord) ? e.wordByWord : [],
+                structure: e.structure || null,
+                grammarPoints: Array.isArray(e.grammarPoints) ? e.grammarPoints : [],
+                grammarLevel: e.grammarLevel || null,
+                lessonIntroduced: e.lessonIntroduced || null
             })) : [],
             commonMistakes: Array.isArray(raw.commonMistakes) ? raw.commonMistakes : []
         };
@@ -858,7 +887,12 @@
             speaker: (raw.speaker || '').toString(),
             heart: !!raw.heart,
             star: !!raw.star,
-            fire: !!raw.fire
+            fire: !!raw.fire,
+            wordByWord: Array.isArray(raw.wordByWord) ? raw.wordByWord : [],
+            structure: raw.structure || null,
+            grammarPoints: Array.isArray(raw.grammarPoints) ? raw.grammarPoints : [],
+            grammarLevel: raw.grammarLevel || null,
+            lessonIntroduced: raw.lessonIntroduced || null
         };
     }
 
@@ -3243,7 +3277,7 @@
             const fcExample = document.getElementById('fcExample');
             if (fcExample) {
                 fcExample.innerHTML = w.ex
-                    ? `<div class="fc-example-line">${germanSpeakBtn(w.ex, { size: 'sm', title: 'پخش جمله آلمانی' })}<span dir="ltr">${esc(w.ex)}</span></div>${w.exMean ? `<small>${esc(w.exMean)}</small>` : ''}`
+                    ? `<div class="fc-example-line">${germanSpeakBtn(w.ex, { size: 'sm', title: 'پخش جمله آلمانی' })}<span dir="ltr">${esc(w.ex)}</span><button type="button" class="sentence-action-btn sentence-grammar-btn has-grammar" data-fc-grammar title="تحلیل کامل جمله: کلمه‌به‌کلمه، ساختار و نکات گرامری">📖</button></div>${w.exMean ? `<small>${esc(w.exMean)}</small>` : ''}`
                     : '';
             }
         } else {
@@ -3262,7 +3296,7 @@
             const fcExample = document.getElementById('fcExample');
             if (fcExample) {
                 fcExample.innerHTML = w.ex
-                    ? `<div class="fc-example-line">${germanSpeakBtn(w.ex, { size: 'sm', title: 'پخش جمله آلمانی' })}<span dir="ltr">${esc(w.ex)}</span></div>${w.exMean ? `<small>${esc(w.exMean)}</small>` : ''}`
+                    ? `<div class="fc-example-line">${germanSpeakBtn(w.ex, { size: 'sm', title: 'پخش جمله آلمانی' })}<span dir="ltr">${esc(w.ex)}</span><button type="button" class="sentence-action-btn sentence-grammar-btn has-grammar" data-fc-grammar title="تحلیل کامل جمله: کلمه‌به‌کلمه، ساختار و نکات گرامری">📖</button></div>${w.exMean ? `<small>${esc(w.exMean)}</small>` : ''}`
                     : (w.exMean ? `<small>${esc(w.exMean)}</small>` : '');
             }
         }
@@ -3273,7 +3307,19 @@
         if (prevBtn) prevBtn.disabled = practice.index === 0;
         const inner = document.getElementById('flashcardInner');
         if (inner && inner.classList.contains('flipped')) inner.classList.remove('flipped');
-        if (inner) wireGermanSpeakButtons(inner);
+        if (inner) {
+            wireGermanSpeakButtons(inner);
+            inner.querySelectorAll('[data-fc-grammar]').forEach(btn => {
+                btn.addEventListener('click', e => {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    const sentObj = w.exAnalysis && Array.isArray(w.exAnalysis.wordByWord) && w.exAnalysis.wordByWord.length
+                        ? { de: w.ex, fa: w.exMean || '', ...w.exAnalysis }
+                        : null;
+                    openGrammarExplainModal(w.ex, w.exMean || '', sentObj, state.activeLessonId);
+                });
+            });
+        }
         if (autoPlayWord && practiceDirection === 'de-fa') {
             setTimeout(() => {
                 const innerEl = document.getElementById('flashcardInner');
@@ -4996,16 +5042,42 @@
         return String(str || '').trim().replace(/\s+/g, ' ').toLowerCase();
     }
 
+    function _collectLessonAnalyzableSentences(l) {
+        const all = [];
+        if (!l) return all;
+        (l.stories || []).forEach(s => (s.sentences || []).forEach(x => { if (x && x.de) all.push(x); }));
+        (l.dialogues || []).forEach(d => (d.lines || []).forEach(x => { if (x && x.de) all.push(x); }));
+        (l.chats || []).forEach(c => (c.lines || []).forEach(x => { if (x && x.de) all.push(x); }));
+        (l.letters || []).forEach(lt => (lt.sentences || []).forEach(x => { if (x && x.de) all.push(x); }));
+        (l.grammar || []).forEach(g => (g.examples || []).forEach(x => { if (x && x.de) all.push(x); }));
+        (l.verbs || []).forEach(v => (v.examples || []).forEach(x => { if (x && typeof x === 'object' && x.de) all.push(x); }));
+        (l.words || []).forEach(w => {
+            if (w && w.ex && w.exAnalysis && typeof w.exAnalysis === 'object') {
+                all.push({
+                    id: w.id ? (w.id + '-ex') : '',
+                    de: w.ex,
+                    fa: w.exMean || '',
+                    audio: w.exAudio || '',
+                    ...w.exAnalysis
+                });
+            }
+            if (w && Array.isArray(w.extraExamples)) {
+                w.extraExamples.forEach(x => { if (x && typeof x === 'object' && x.de) all.push(x); });
+            }
+            if (w && Array.isArray(w.contextExamples)) {
+                w.contextExamples.forEach(x => { if (x && typeof x === 'object' && x.de) all.push(x); });
+            }
+        });
+        return all;
+    }
+
     function findSentenceObjectForExplain(sentenceDe, providedObj, preferredLessonId) {
         if (providedObj && sentenceHasRichGrammar(providedObj)) {
             const book = getBook();
             let ownerLesson = null;
             if (book && providedObj.id) {
                 ownerLesson = (book.lessons || []).find(l =>
-                    (l.stories || []).some(s => (s.sentences || []).some(x => x.id === providedObj.id)) ||
-                    (l.dialogues || []).some(d => (d.lines || []).some(x => x.id === providedObj.id)) ||
-                    (l.chats || []).some(c => (c.lines || []).some(x => x.id === providedObj.id)) ||
-                    (l.grammar || []).some(g => (g.examples || []).some(x => x.id === providedObj.id))
+                    _collectLessonAnalyzableSentences(l).some(x => x.id === providedObj.id)
                 ) || null;
             }
             return { sentenceObj: providedObj, ownerLesson: ownerLesson || getLesson() };
@@ -5033,11 +5105,7 @@
 
         let fallbackMatch = null;
         for (const l of orderedLessons) {
-            const all = [];
-            (l.stories || []).forEach(s => (s.sentences || []).forEach(x => all.push(x)));
-            (l.dialogues || []).forEach(d => (d.lines || []).forEach(x => all.push(x)));
-            (l.chats || []).forEach(c => (c.lines || []).forEach(x => all.push(x)));
-            (l.grammar || []).forEach(g => (g.examples || []).forEach(x => all.push(x)));
+            const all = _collectLessonAnalyzableSentences(l);
 
             if (targetId) {
                 const byId = all.find(x => x && x.id === targetId);
@@ -5312,6 +5380,270 @@
     // ═══════════════════════════════════════════════════════════════════
     // GRAMMAR EXPLAIN MODAL — 📖 گرامر جمله و ترجمه کلمه‌به‌کلمه
     // ═══════════════════════════════════════════════════════════════════
+    const _AUTO_LEX = {
+        'ich': { role: 'Personalpronomen (Nom)', fa: 'من' },
+        'du': { role: 'Personalpronomen (Nom)', fa: 'تو' },
+        'er': { role: 'Personalpronomen (Nom)', fa: 'او (مذکر)' },
+        'es': { role: 'Personalpronomen (Nom)', fa: 'آن / او (خنثی)' },
+        'wir': { role: 'Personalpronomen (Nom)', fa: 'ما' },
+        'ihr': { role: 'Personalpronomen (Nom)', fa: 'شما (جمع)' },
+        'mich': { role: 'Pronomen (Akk/Refl)', fa: 'مرا / خودم را' },
+        'dich': { role: 'Pronomen (Akk/Refl)', fa: 'تو را / خودت را' },
+        'sich': { role: 'Reflexivpronomen', fa: 'خودش / خودتان' },
+        'uns': { role: 'Pronomen (Akk/Dat)', fa: 'ما را / به ما' },
+        'euch': { role: 'Pronomen (Akk/Dat)', fa: 'شما را / به شما' },
+        'mir': { role: 'Personalpronomen (Dat)', fa: 'به من' },
+        'dir': { role: 'Personalpronomen (Dat)', fa: 'به تو' },
+        'ihm': { role: 'Personalpronomen (Dat)', fa: 'به او (مذکر/خنثی)' },
+        'ihnen': { role: 'Personalpronomen (Dat)', fa: 'به آن‌ها / به شما (رسمی)' },
+        'ihn': { role: 'Personalpronomen (Akk)', fa: 'او را (مذکر)' },
+        'man': { role: 'Indefinitpronomen', fa: 'آدم / شخص' },
+        'alle': { role: 'Indefinitpronomen', fa: 'همه' },
+        'nichts': { role: 'Indefinitpronomen', fa: 'هیچ چیز' },
+        'alles': { role: 'Indefinitpronomen', fa: 'همه چیز' },
+        'der': { role: 'Artikel (mask / Dat fem)', fa: 'ـ' },
+        'die': { role: 'Artikel (fem / Plural)', fa: 'ـ' },
+        'das': { role: 'Artikel / Demonstrativpronomen', fa: 'این / ـ' },
+        'den': { role: 'Artikel (Akk mask / Dat Pl)', fa: 'ـ' },
+        'dem': { role: 'Artikel (Dativ)', fa: 'ـ' },
+        'des': { role: 'Artikel (Genitiv)', fa: 'ـ' },
+        'ein': { role: 'Unbest. Artikel', fa: 'یک' },
+        'eine': { role: 'Unbest. Artikel (fem)', fa: 'یک' },
+        'einen': { role: 'Unbest. Artikel (Akk mask)', fa: 'یک' },
+        'einem': { role: 'Unbest. Artikel (Dat)', fa: 'یک' },
+        'einer': { role: 'Unbest. Artikel (Dat fem)', fa: 'یک' },
+        'kein': { role: 'Negationsartikel', fa: 'هیچ ... نه' },
+        'keine': { role: 'Negationsartikel (fem/Pl)', fa: 'هیچ ... نه' },
+        'keinen': { role: 'Negationsartikel (Akk mask)', fa: 'هیچ ... نه' },
+        'mein': { role: 'Possessivartikel', fa: 'مال من' },
+        'meine': { role: 'Possessivartikel (fem/Pl)', fa: 'مال من' },
+        'meinen': { role: 'Possessivartikel (Akk mask)', fa: 'مال من' },
+        'meinem': { role: 'Possessivartikel (Dat)', fa: 'مال من' },
+        'meiner': { role: 'Possessivartikel (Dat fem)', fa: 'مال من' },
+        'dein': { role: 'Possessivartikel', fa: 'مال تو' },
+        'deine': { role: 'Possessivartikel (fem/Pl)', fa: 'مال تو' },
+        'deinen': { role: 'Possessivartikel (Akk mask)', fa: 'مال تو' },
+        'sein': { role: 'Possessivartikel / Verb', fa: 'مال او / بودن' },
+        'seine': { role: 'Possessivartikel', fa: 'مال او' },
+        'ihre': { role: 'Possessivartikel', fa: 'مال شما / مال او' },
+        'unser': { role: 'Possessivartikel', fa: 'مال ما' },
+        'unsere': { role: 'Possessivartikel', fa: 'مال ما' },
+        'ab': { role: 'Präposition (Dat)', fa: 'از (به بعد)' },
+        'aus': { role: 'Präposition (Dat)', fa: 'از (مبدأ)' },
+        'außer': { role: 'Präposition (Dat)', fa: 'به‌جز' },
+        'bei': { role: 'Präposition (Dat)', fa: 'پیش / نزد' },
+        'beim': { role: 'Präp + Artikel (bei + dem)', fa: 'پیشِ / در' },
+        'mit': { role: 'Präposition (Dat)', fa: 'با' },
+        'nach': { role: 'Präposition (Dat)', fa: 'بعد از / به' },
+        'seit': { role: 'Präposition (Dat)', fa: 'از ... (تاکنون)' },
+        'von': { role: 'Präposition (Dat)', fa: 'از / از طرفِ' },
+        'vom': { role: 'Präp + Artikel (von + dem)', fa: 'ازِ' },
+        'zu': { role: 'Präposition (Dat)', fa: 'به' },
+        'zum': { role: 'Präp + Artikel (zu + dem)', fa: 'به' },
+        'zur': { role: 'Präp + Artikel (zu + der)', fa: 'به' },
+        'bis': { role: 'Präposition (Akk)', fa: 'تا' },
+        'durch': { role: 'Präposition (Akk)', fa: 'از میانِ' },
+        'für': { role: 'Präposition (Akk)', fa: 'برای' },
+        'gegen': { role: 'Präposition (Akk)', fa: 'به سمت / علیه' },
+        'ohne': { role: 'Präposition (Akk)', fa: 'بدون' },
+        'um': { role: 'Präposition (Akk)', fa: 'دورِ / ساعت' },
+        'an': { role: 'Wechselpräposition', fa: 'کنار / به' },
+        'am': { role: 'Präp + Artikel (an + dem)', fa: 'کنارِ / در' },
+        'ans': { role: 'Präp + Artikel (an + das)', fa: 'به کنارِ' },
+        'auf': { role: 'Wechselpräposition', fa: 'رویِ' },
+        'aufs': { role: 'Präp + Artikel (auf + das)', fa: 'به رویِ' },
+        'hinter': { role: 'Wechselpräposition', fa: 'پشتِ' },
+        'in': { role: 'Wechselpräposition', fa: 'در / به داخلِ' },
+        'im': { role: 'Präp + Artikel (in + dem)', fa: 'در' },
+        'ins': { role: 'Präp + Artikel (in + das)', fa: 'به داخلِ' },
+        'neben': { role: 'Wechselpräposition', fa: 'کنارِ' },
+        'über': { role: 'Wechselpräposition', fa: 'بالایِ / درباره' },
+        'unter': { role: 'Wechselpräposition', fa: 'زیرِ' },
+        'vor': { role: 'Wechselpräposition', fa: 'جلوِ / قبل از' },
+        'zwischen': { role: 'Wechselpräposition', fa: 'بینِ' },
+        'und': { role: 'Konjunktion', fa: 'و' },
+        'oder': { role: 'Konjunktion', fa: 'یا' },
+        'aber': { role: 'Konjunktion', fa: 'اما / ولی' },
+        'denn': { role: 'Konjunktion', fa: 'چون' },
+        'dass': { role: 'Konjunktion (Nebensatz)', fa: 'که' },
+        'weil': { role: 'Konjunktion (Nebensatz)', fa: 'چون که' },
+        'wenn': { role: 'Konjunktion (Nebensatz)', fa: 'وقتی / اگر' },
+        'nicht': { role: 'Negationspartikel', fa: 'نه / نمی‌...' },
+        'nein': { role: 'Antwortpartikel', fa: 'نه' },
+        'ja': { role: 'Antwortpartikel', fa: 'بله' },
+        'bitte': { role: 'Höflichkeitspartikel', fa: 'لطفاً' },
+        'danke': { role: 'Höflichkeitswort', fa: 'ممنون' },
+        'hallo': { role: 'Begrüßung', fa: 'سلام' },
+        'wo': { role: 'Fragewort (Ort)', fa: 'کجا' },
+        'wohin': { role: 'Fragewort (Richtung)', fa: 'به کجا' },
+        'woher': { role: 'Fragewort (Herkunft)', fa: 'از کجا' },
+        'wie': { role: 'Fragewort', fa: 'چطور' },
+        'was': { role: 'Fragewort', fa: 'چه / چی' },
+        'wer': { role: 'Fragewort', fa: 'چه کسی' },
+        'wann': { role: 'Fragewort', fa: 'کی' },
+        'warum': { role: 'Fragewort', fa: 'چرا' },
+        'hier': { role: 'Adverb (Ort)', fa: 'اینجا' },
+        'da': { role: 'Adverb (Ort)', fa: 'آنجا' },
+        'dort': { role: 'Adverb (Ort)', fa: 'آنجا' },
+        'heute': { role: 'Adverb (Zeit)', fa: 'امروز' },
+        'morgen': { role: 'Adverb (Zeit)', fa: 'فردا' },
+        'gestern': { role: 'Adverb (Zeit)', fa: 'دیروز' },
+        'immer': { role: 'Adverb (Zeit)', fa: 'همیشه' },
+        'auch': { role: 'Adverb', fa: 'هم' },
+        'sehr': { role: 'Adverb (Grad)', fa: 'خیلی' },
+        'viel': { role: 'Adverb', fa: 'زیاد' },
+        'gern': { role: 'Adverb', fa: 'با کمال میل' },
+        'gerne': { role: 'Adverb', fa: 'با کمال میل' },
+        'gut': { role: 'Adjektiv / Adverb', fa: 'خوب' },
+        'bin': { role: 'Verb (sein, 1. Sg)', fa: 'هستم' },
+        'bist': { role: 'Verb (sein, 2. Sg)', fa: 'هستی' },
+        'ist': { role: 'Verb (sein, 3. Sg)', fa: 'است' },
+        'sind': { role: 'Verb (sein, Pl/Sie)', fa: 'هستیم / هستند / هستید' },
+        'seid': { role: 'Verb (sein, 2. Pl)', fa: 'هستید' },
+        'habe': { role: 'Hilfsverb/Verb (haben)', fa: 'دارم' },
+        'hast': { role: 'Hilfsverb/Verb (haben)', fa: 'داری' },
+        'hat': { role: 'Hilfsverb/Verb (haben)', fa: 'دارد' },
+        'haben': { role: 'Hilfsverb/Verb (haben)', fa: 'داشتن / داریم' },
+        'kann': { role: 'Modalverb (können)', fa: 'می‌توانم / می‌تواند' },
+        'kannst': { role: 'Modalverb (können)', fa: 'می‌توانی' },
+        'können': { role: 'Modalverb (können)', fa: 'توانستن / می‌توانید' },
+        'muss': { role: 'Modalverb (müssen)', fa: 'باید' },
+        'müssen': { role: 'Modalverb (müssen)', fa: 'باید' },
+        'möchte': { role: 'Modalverb (möchten)', fa: 'می‌خواهم' },
+        'möchten': { role: 'Modalverb (möchten)', fa: 'می‌خواهید' },
+        'will': { role: 'Modalverb (wollen)', fa: 'می‌خواهم / می‌خواهد' },
+        'wollen': { role: 'Modalverb (wollen)', fa: 'خواستن' },
+        'soll': { role: 'Modalverb (sollen)', fa: 'باید' },
+        'darf': { role: 'Modalverb (dürfen)', fa: 'اجازه دارم' }
+    };
+
+    function _autoAnalyzeGermanSentence(displayDe, ownerLesson) {
+        const words = String(displayDe || '').split(/\s+/).filter(Boolean);
+        const activeBook = getBook();
+        const allWords = [];
+        const seenWordIds = new Set();
+        const addWordsFrom = list => (list || []).forEach(x => {
+            if (x && x.id && !seenWordIds.has(x.id)) {
+                seenWordIds.add(x.id);
+                allWords.push(x);
+            }
+        });
+        addWordsFrom(ownerLesson ? ownerLesson.words : []);
+        addWordsFrom(getWords());
+        if (activeBook && Array.isArray(activeBook.lessons)) {
+            activeBook.lessons.forEach(l => addWordsFrom(l.words));
+        }
+        const allVerbs = [];
+        if (ownerLesson && Array.isArray(ownerLesson.verbs)) ownerLesson.verbs.forEach(v => allVerbs.push(v));
+        if (activeBook && Array.isArray(activeBook.lessons)) {
+            activeBook.lessons.forEach(l => (l.verbs || []).forEach(v => {
+                if (!allVerbs.some(ev => ev.infinitive === v.infinitive)) allVerbs.push(v);
+            }));
+        }
+
+        // Pull lexicon from any existing rich sentences in the book too
+        const bookLex = new Map();
+        if (activeBook && Array.isArray(activeBook.lessons)) {
+            activeBook.lessons.forEach(l => {
+                _collectLessonAnalyzableSentences(l).forEach(s => {
+                    if (Array.isArray(s.wordByWord)) {
+                        s.wordByWord.forEach(wb => {
+                            const k = String(wb.word || '').replace(/^[.,!?;:()"'«»„“”–—\-]+|[.,!?;:()"'«»„“”–—\-]+$/g, '').toLowerCase();
+                            if (k && wb.fa && wb.fa !== '—' && !bookLex.has(k)) bookLex.set(k, wb);
+                        });
+                    }
+                });
+            });
+        }
+
+        const wordByWord = words.map(w => {
+            const clean = w.replace(/^[.,!?;:()"'«»„“”–—\-]+|[.,!?;:()"'«»„“”–—\-]+$/g, '').trim();
+            if (!clean) return null;
+            const cd = clean.toLowerCase();
+            if (/^\d+$/.test(clean)) return { word: clean, fa: clean, type: 'other', role: 'Zahl' };
+            if (cd === 'sie') {
+                return clean === 'Sie'
+                    ? { word: clean, fa: 'شما (رسمی)', type: 'pronoun', role: 'Pronomen (Höflichkeitsform)' }
+                    : { word: clean, fa: 'او / آن‌ها', type: 'pronoun', role: 'Personalpronomen' };
+            }
+            if (_AUTO_LEX[cd]) {
+                return { word: clean, fa: _AUTO_LEX[cd].fa, role: _AUTO_LEX[cd].role };
+            }
+            const found = allWords.find(x => x.de.toLowerCase() === cd || (x.plural && x.plural !== '–' && x.plural.toLowerCase() === cd));
+            if (found) {
+                const isPl = found.plural && found.plural !== '–' && found.plural.toLowerCase() === cd && found.de.toLowerCase() !== cd;
+                return {
+                    word: clean,
+                    fa: found.fa,
+                    type: found.art === 'Verb' ? 'verb' : ['der', 'die', 'das'].includes(found.art) ? 'noun' : (found.category === 'prep' ? 'prep' : found.category === 'adj' ? 'adj' : 'other'),
+                    article: found.art && found.art !== '–' ? found.art : null,
+                    form: isPl ? 'Plural (جمع)' : null
+                };
+            }
+            const formWord = allWords.find(x => x.forms && Object.values(x.forms).some(fv => typeof fv === 'string' && fv.toLowerCase().split(/[\s/]+/).includes(cd)));
+            if (formWord) {
+                const matchKey = Object.entries(formWord.forms).find(([, fv]) => typeof fv === 'string' && fv.toLowerCase().split(/[\s/]+/).includes(cd));
+                return { word: clean, fa: formWord.fa, type: 'verb', role: formWord.de, form: matchKey ? matchKey[0] : null };
+            }
+            for (const v of allVerbs) {
+                if (v.infinitive && v.infinitive.toLowerCase() === cd) return { word: clean, fa: v.fa, type: 'verb', role: 'Verb' };
+                if (v.present) {
+                    const hit = Object.entries(v.present).find(([, fv]) => typeof fv === 'string' && fv.toLowerCase().split(/\s+/).includes(cd));
+                    if (hit) return { word: clean, fa: v.fa, type: 'verb', role: `Verb (${v.infinitive})`, form: `Präsens: ${hit[0]}` };
+                }
+                if (v.past) {
+                    const hit = Object.entries(v.past).find(([, fv]) => typeof fv === 'string' && fv.toLowerCase().split(/\s+/).includes(cd));
+                    if (hit) return { word: clean, fa: v.fa, type: 'verb', role: `Verb (${v.infinitive})`, form: `Präteritum: ${hit[0]}` };
+                }
+                if (v.perfect && v.perfect.toLowerCase().split(/\s+/).includes(cd)) {
+                    return { word: clean, fa: v.fa, type: 'verb', role: `Partizip II (${v.infinitive})`, form: `Perfekt: ${v.perfect}` };
+                }
+            }
+            if (bookLex.has(cd)) {
+                const bx = bookLex.get(cd);
+                return { word: clean, fa: bx.fa, role: bx.role || '' };
+            }
+            const partial = allWords.find(x => {
+                const xd = x.de.toLowerCase();
+                return xd.length >= 4 && cd.length >= 4 && (cd.startsWith(xd.slice(0, 4)) || xd.startsWith(cd.slice(0, 4)));
+            });
+            if (partial) return { word: clean, fa: partial.fa + ' (احتمالاً)', type: 'other' };
+            return { word: clean, fa: '—', type: 'unknown' };
+        }).filter(Boolean);
+
+        const toks = wordByWord.map(x => x.word.toLowerCase());
+        const roles = wordByWord.map(x => x.role || '');
+        const isQ = String(displayDe || '').trim().endsWith('?');
+        const hasModal = toks.some(t => ['kann', 'kannst', 'können', 'muss', 'müssen', 'möchte', 'möchten', 'will', 'wollen', 'soll', 'darf'].includes(t));
+        const hasPartizip = roles.some(r => r.includes('Partizip II'));
+        const hasDatPrep = toks.some(t => ['aus', 'außer', 'bei', 'beim', 'mit', 'nach', 'seit', 'von', 'vom', 'zu', 'zum', 'zur', 'ab'].includes(t));
+        const hasAkkPrep = toks.some(t => ['bis', 'durch', 'für', 'gegen', 'ohne', 'um'].includes(t));
+        const hasWechsel = toks.some(t => ['in', 'im', 'ins', 'an', 'am', 'ans', 'auf', 'aufs', 'über', 'unter', 'vor', 'hinter', 'neben', 'zwischen'].includes(t));
+        let structure = 'Subjekt + Verb + Ergänzung';
+        if (['wo', 'wohin', 'woher', 'wie', 'was', 'wer', 'wann', 'warum'].includes(toks[0])) structure = 'W-Frage: Fragewort + Verb + Subjekt';
+        else if (isQ) structure = hasModal ? 'Ja/Nein-Frage: Modalverb + Subjekt + ... + Infinitiv' : 'Ja/Nein-Frage: Verb + Subjekt + Ergänzung';
+        else if (toks.includes('dass') || toks.includes('weil') || toks.includes('wenn')) structure = 'Hauptsatz + Nebensatz (... + Verb am Ende)';
+        else if (hasModal) structure = 'Subjekt + Modalverb + ... + Infinitiv';
+        else if (hasPartizip) structure = 'Perfekt: Subjekt + Hilfsverb + ... + Partizip II';
+        else if (hasWechsel) structure = 'Subjekt + Verb + Wechselpräposition + Kasus';
+        else if (hasDatPrep) structure = 'Subjekt + Verb + Präposition + Dativ';
+        else if (hasAkkPrep) structure = 'Subjekt + Verb + Präposition + Akkusativ';
+
+        const grammarPoints = [];
+        if (hasWechsel) grammarPoints.push('حرف اضافه دوگانه (Wechselpräposition): حرکت (Wohin?) → Akkusativ، سکون (Wo?) → Dativ.');
+        if (hasDatPrep) grammarPoints.push('حرف اضافه با Dativ: اسم بعد از آن در حالت داتیو قرار می‌گیرد.');
+        if (hasAkkPrep) grammarPoints.push('حرف اضافه با Akkusativ: اسم بعد از آن در حالت آکوزاتیو قرار می‌گیرد.');
+        if (hasModal) grammarPoints.push('فعل کمکی وجهی (Modalverb): فعل دوم به‌صورت مصدر به آخر جمله می‌رود.');
+        if (hasPartizip) grammarPoints.push('زمان گذشته نقلی (Perfekt): فعل کمکی در جایگاه دوم و Partizip II در انتهای جمله می‌آید.');
+
+        return {
+            wordByWord,
+            structure,
+            grammarPoints,
+            grammarLevel: (hasPartizip || toks.includes('dass') || toks.includes('weil')) ? 'A1.2' : 'A1.1'
+        };
+    }
+
     function openGrammarExplainModal(sentenceDe, sentenceFa, providedSentenceObj, preferredLessonId) {
         const modal = document.getElementById('modalGrammarExplain');
         const content = document.getElementById('grammarExplainContent');
@@ -5333,93 +5665,30 @@
 
         const hasSavedWbw = !!(sentenceObj && Array.isArray(sentenceObj.wordByWord) && sentenceObj.wordByWord.length);
         let wordByWord = [];
+        let autoStructure = null;
+        let autoGrammarPoints = [];
+        let autoGrammarLevel = null;
+
         if (hasSavedWbw) {
             wordByWord = sentenceObj.wordByWord;
         } else {
-            const words = displayDe.split(/\s+/).filter(w => w);
-            const activeBook = getBook();
-            const allWords = [];
-            const seenWordIds = new Set();
-            const addWordsFrom = list => (list || []).forEach(x => {
-                if (x && x.id && !seenWordIds.has(x.id)) {
-                    seenWordIds.add(x.id);
-                    allWords.push(x);
-                }
-            });
-            addWordsFrom(ownerLesson ? ownerLesson.words : []);
-            addWordsFrom(getWords());
-            if (activeBook && Array.isArray(activeBook.lessons)) {
-                activeBook.lessons.forEach(l => addWordsFrom(l.words));
-            }
-            const allVerbs = [];
-            if (ownerLesson && Array.isArray(ownerLesson.verbs)) ownerLesson.verbs.forEach(v => allVerbs.push(v));
-            if (activeBook && Array.isArray(activeBook.lessons)) {
-                activeBook.lessons.forEach(l => (l.verbs || []).forEach(v => {
-                    if (!allVerbs.some(ev => ev.infinitive === v.infinitive)) allVerbs.push(v);
-                }));
-            }
-
-            wordByWord = words.map(w => {
-                const clean = w.replace(/[.,!?;:()"'«»„“”–—\-]/g, '');
-                if (!clean) return { word: w, fa: '', type: 'punct' };
-                const cd = clean.toLowerCase();
-                // 1. Exact word match
-                const found = allWords.find(x => x.de.toLowerCase() === cd || (x.plural && x.plural !== '–' && x.plural.toLowerCase() === cd));
-                if (found) {
-                    const isPl = found.plural && found.plural !== '–' && found.plural.toLowerCase() === cd && found.de.toLowerCase() !== cd;
-                    return {
-                        word: w,
-                        fa: found.fa,
-                        type: found.art === 'Verb' ? 'verb' : ['der', 'die', 'das'].includes(found.art) ? 'noun' : (found.category === 'prep' ? 'prep' : found.category === 'adj' ? 'adj' : 'other'),
-                        article: found.art && found.art !== '–' ? found.art : null,
-                        form: isPl ? 'Plural (جمع)' : null
-                    };
-                }
-                // 2. Match conjugated word.forms
-                const formWord = allWords.find(x => x.forms && Object.values(x.forms).some(fv => typeof fv === 'string' && fv.toLowerCase().split(/[\s/]+/).includes(cd)));
-                if (formWord) {
-                    const matchKey = Object.entries(formWord.forms).find(([, fv]) => typeof fv === 'string' && fv.toLowerCase().split(/[\s/]+/).includes(cd));
-                    return {
-                        word: w,
-                        fa: formWord.fa,
-                        type: 'verb',
-                        role: formWord.de,
-                        form: matchKey ? matchKey[0] : null
-                    };
-                }
-                // 3. Match lesson.verbs (infinitive / present / past / perfect)
-                for (const v of allVerbs) {
-                    if (v.infinitive && v.infinitive.toLowerCase() === cd) {
-                        return { word: w, fa: v.fa, type: 'verb', role: 'Verb' };
-                    }
-                    if (v.present) {
-                        const hit = Object.entries(v.present).find(([, fv]) => typeof fv === 'string' && fv.toLowerCase().split(/\s+/).includes(cd));
-                        if (hit) return { word: w, fa: v.fa, type: 'verb', role: `Verb (${v.infinitive})`, form: `Präsens: ${hit[0]}` };
-                    }
-                    if (v.past) {
-                        const hit = Object.entries(v.past).find(([, fv]) => typeof fv === 'string' && fv.toLowerCase().split(/\s+/).includes(cd));
-                        if (hit) return { word: w, fa: v.fa, type: 'verb', role: `Verb (${v.infinitive})`, form: `Präteritum: ${hit[0]}` };
-                    }
-                    if (v.perfect && v.perfect.toLowerCase().split(/\s+/).includes(cd)) {
-                        return { word: w, fa: v.fa, type: 'verb', role: `Verb (${v.infinitive})`, form: `Perfekt: ${v.perfect}` };
-                    }
-                }
-                // 4. Prefix fallback
-                const partial = allWords.find(x => {
-                    const xd = x.de.toLowerCase();
-                    return xd.length >= 4 && cd.length >= 4 && (cd.startsWith(xd.slice(0, 4)) || xd.startsWith(cd.slice(0, 4)));
-                });
-                if (partial) {
-                    return { word: w, fa: partial.fa + ' (احتمالاً)', type: 'other' };
-                }
-                return { word: w, fa: '—', type: 'unknown' };
-            });
+            const built = _autoAnalyzeGermanSentence(displayDe, ownerLesson);
+            wordByWord = built.wordByWord;
+            autoStructure = built.structure;
+            autoGrammarPoints = built.grammarPoints;
+            autoGrammarLevel = built.grammarLevel;
         }
+
+        const effectiveStructure = (sentenceObj && sentenceObj.structure) || autoStructure;
+        const effectiveGrammarPoints = (sentenceObj && Array.isArray(sentenceObj.grammarPoints) && sentenceObj.grammarPoints.length)
+            ? sentenceObj.grammarPoints
+            : autoGrammarPoints;
+        const effectiveGrammarLevel = (sentenceObj && sentenceObj.grammarLevel) || autoGrammarLevel;
 
         html += `<div class="gx-section">
       <div class="gx-section-title">
         <span>🔤 ترجمه کلمه‌به‌کلمه (${wordByWord.length} کلمه)</span>
-        <span class="gx-source-badge ${hasSavedWbw ? 'is-saved' : 'is-auto'}">${hasSavedWbw ? '✨ تحلیل ذخیره‌شده' : '🔍 جستجوی خودکار'}</span>
+        <span class="gx-source-badge ${hasSavedWbw ? 'is-saved' : 'is-auto'}">${hasSavedWbw ? '✨ تحلیل کامل' : '🧠 تحلیل هوشمند'}</span>
       </div>`;
 
         html += `<div class="gx-word-list">`;
@@ -5450,8 +5719,8 @@
         });
         html += `</div></div>`;
 
-        if (sentenceObj && sentenceObj.structure) {
-            const st = sentenceObj.structure;
+        if (effectiveStructure) {
+            const st = effectiveStructure;
             html += `<div class="gx-section">
         <div class="gx-section-title">📘 ساختار گرامری</div>
         <div class="gx-structure-box">`;
@@ -5471,11 +5740,11 @@
             html += `</div></div>`;
         }
 
-        if (sentenceObj && Array.isArray(sentenceObj.grammarPoints) && sentenceObj.grammarPoints.length) {
+        if (effectiveGrammarPoints.length) {
             html += `<div class="gx-section">
-        <div class="gx-section-title">💡 نکات گرامری (${sentenceObj.grammarPoints.length})</div>
+        <div class="gx-section-title">💡 نکات گرامری (${effectiveGrammarPoints.length})</div>
         <ul class="gx-points-list">
-          ${sentenceObj.grammarPoints.map(p => {
+          ${effectiveGrammarPoints.map(p => {
               const gHit = resolveGrammarById(p, ownerLesson);
               if (gHit) {
                   const gMatch = gHit.grammar;
@@ -5497,8 +5766,8 @@
       </div>`;
         }
 
-        if (sentenceObj && sentenceObj.grammarLevel) {
-            const gl = sentenceObj.grammarLevel;
+        if (effectiveGrammarLevel) {
+            const gl = effectiveGrammarLevel;
             html += `<div class="gx-section">
         <div class="gx-section-title">🎯 سطح / حالت گرامری</div>`;
             if (typeof gl === 'string') {
@@ -5523,8 +5792,8 @@
             html += `<div class="gx-lesson-note">📚 این ساختار در <strong>${esc(sentenceObj.lessonIntroduced)}</strong> معرفی شده</div>`;
         }
 
-        if (!sentenceObj || (!hasSavedWbw && !sentenceObj.structure && !(sentenceObj.grammarPoints && sentenceObj.grammarPoints.length))) {
-            html += `<div class="gx-empty-note">💡 تحلیل تفصیلی ذخیره‌شده برای این جمله در JSON ثبت نشده است؛ ترجمه کلمه‌به‌کلمه بالا به‌صورت خودکار از لغات و افعال کتاب ساخته شده است.</div>`;
+        if (!hasSavedWbw) {
+            html += `<div class="gx-empty-note">💡 این تحلیل به‌صورت خودکار از واژگان، افعال و قواعد دستوری برنامه ساخته شده است.</div>`;
         }
 
         content.innerHTML = html;
@@ -6683,15 +6952,29 @@
         if (!l) return;
         currentStoryId = id;
         repeatCounter = 0;
-        const sentences = [];
-        if (l.de) {
+        let sentences = [];
+        if (Array.isArray(l.sentences) && l.sentences.length) {
+            sentences = l.sentences;
+        } else if (l.de) {
             const deLines = l.de.split(/\r?\n/);
             const faLines = (l.fa || '').split(/\r?\n/);
             const maxLen = Math.max(deLines.length, faLines.length);
             for (let i = 0; i < maxLen; i++) {
                 const de = (deLines[i] || '').trim();
                 const fa = (faLines[i] || '').trim();
-                sentences.push({ id: uid(), de, fa, audio: '', heart: false, star: false, fire: false });
+                if (!de && !fa) {
+                    sentences.push({ id: uid(), de: '', fa: '', audio: '', heart: false, star: false, fire: false });
+                    continue;
+                }
+                const deParts = de.split(/(?<=[.!?])\s+/).map(x => x.trim()).filter(Boolean);
+                const faParts = fa.split(/(?<=[.!?؟])\s+/).map(x => x.trim()).filter(Boolean);
+                if (deParts.length <= 1) {
+                    sentences.push({ id: uid(), de, fa, audio: '', heart: false, star: false, fire: false });
+                } else {
+                    for (let j = 0; j < deParts.length; j++) {
+                        sentences.push({ id: uid(), de: deParts[j], fa: faParts[j] || '', audio: '', heart: false, star: false, fire: false });
+                    }
+                }
             }
         }
         renderContentReader({
@@ -6958,7 +7241,7 @@
                     return;
                 }
                 html += `<div class="story-sentence letter-line">`;
-                html += renderSentenceWithAudio(sent.de, sent.fa, sent.audio || '', { className: 'reader-sentence', showMarks: false, itemType: 'sentence', sourceLabel: (data.typeLabel || 'نامه') + ': ' + (data.title || '') });
+                html += renderSentenceWithAudio(sent.de, sent.fa, sent.audio || '', { className: 'reader-sentence', sentenceObj: sent, showMarks: false, itemType: 'sentence', sourceLabel: (data.typeLabel || 'نامه') + ': ' + (data.title || '') });
                 html += `</div>`;
             });
         } else if (data.isDialogue) {
@@ -11414,17 +11697,126 @@
         bootstrapDefaultBookJson();
     }
 
+    function _copyRichAnalysis(target, source) {
+        if (!target || !source || !sentenceHasRichGrammar(source)) return false;
+        if (sentenceHasRichGrammar(target)) return false;
+        target.wordByWord = Array.isArray(source.wordByWord) ? source.wordByWord : [];
+        target.structure = source.structure || null;
+        target.grammarPoints = Array.isArray(source.grammarPoints) ? source.grammarPoints : [];
+        target.grammarLevel = source.grammarLevel || null;
+        target.lessonIntroduced = source.lessonIntroduced || null;
+        return true;
+    }
+
+    function _mergeRichAnalysesIntoExistingBook(localBook, freshBook) {
+        if (!localBook || !freshBook || !Array.isArray(freshBook.lessons)) return 0;
+        let updated = 0;
+        const freshByNormDe = new Map();
+        const freshLettersById = new Map();
+        const freshChatsById = new Map();
+        for (const fl of freshBook.lessons) {
+            for (const s of _collectLessonAnalyzableSentences(fl)) {
+                if (s && s.de && sentenceHasRichGrammar(s)) {
+                    freshByNormDe.set(_normalizeSentenceMatchText(s.de), s);
+                }
+            }
+            for (const lt of (fl.letters || [])) {
+                if (lt && lt.id && Array.isArray(lt.sentences) && lt.sentences.length) {
+                    freshLettersById.set(lt.id, lt.sentences);
+                }
+            }
+            for (const ch of (fl.chats || [])) {
+                if (ch && ch.id && Array.isArray(ch.lines) && ch.lines.length) {
+                    freshChatsById.set(ch.id, ch);
+                }
+            }
+        }
+        for (const ll of (localBook.lessons || [])) {
+            const freshLesson = freshBook.lessons.find(fl => fl.id === ll.id || fl.title === ll.title);
+            for (const st of (ll.stories || [])) for (const s of (st.sentences || [])) {
+                if (s && s.de && _copyRichAnalysis(s, freshByNormDe.get(_normalizeSentenceMatchText(s.de)))) updated++;
+            }
+            for (const dg of (ll.dialogues || [])) for (const s of (dg.lines || [])) {
+                if (s && s.de && _copyRichAnalysis(s, freshByNormDe.get(_normalizeSentenceMatchText(s.de)))) updated++;
+            }
+            if (!Array.isArray(ll.chats)) ll.chats = [];
+            for (const ch of ll.chats) {
+                const firstId = ch.lines?.[0]?.id || '';
+                const isOldGeneratedChat = Array.isArray(ch.lines) && ch.lines.length > 0 && /^ch-(l13-1|13-1)-(v2-)?\d+$/.test(firstId);
+                if ((!Array.isArray(ch.lines) || !ch.lines.length || isOldGeneratedChat) && freshChatsById.has(ch.id)) {
+                    const freshCh = freshChatsById.get(ch.id);
+                    ch.lines = freshCh.lines;
+                    if (freshCh.description) ch.description = freshCh.description;
+                    updated++;
+                }
+                for (const s of (ch.lines || [])) {
+                    if (s && s.de && _copyRichAnalysis(s, freshByNormDe.get(_normalizeSentenceMatchText(s.de)))) updated++;
+                }
+            }
+            if (freshLesson && Array.isArray(freshLesson.chats)) {
+                for (const fch of freshLesson.chats) {
+                    if (fch && fch.id && Array.isArray(fch.lines) && fch.lines.length && !ll.chats.some(c => c.id === fch.id)) {
+                        ll.chats.push(fch);
+                        updated++;
+                    }
+                }
+            }
+            for (const g of (ll.grammar || [])) for (const s of (g.examples || [])) {
+                if (s && s.de && _copyRichAnalysis(s, freshByNormDe.get(_normalizeSentenceMatchText(s.de)))) updated++;
+            }
+            for (const v of (ll.verbs || [])) for (const s of (v.examples || [])) {
+                if (s && typeof s === 'object' && s.de && _copyRichAnalysis(s, freshByNormDe.get(_normalizeSentenceMatchText(s.de)))) updated++;
+            }
+            for (const w of (ll.words || [])) {
+                if (w && w.ex && (!w.exAnalysis || !Array.isArray(w.exAnalysis.wordByWord) || !w.exAnalysis.wordByWord.length)) {
+                    const hit = freshByNormDe.get(_normalizeSentenceMatchText(w.ex));
+                    if (hit && sentenceHasRichGrammar(hit)) {
+                        w.exAnalysis = {
+                            wordByWord: hit.wordByWord,
+                            structure: hit.structure || null,
+                            grammarPoints: Array.isArray(hit.grammarPoints) ? hit.grammarPoints : [],
+                            grammarLevel: hit.grammarLevel || null,
+                            lessonIntroduced: hit.lessonIntroduced || null
+                        };
+                        updated++;
+                    }
+                }
+            }
+            for (const lt of (ll.letters || [])) {
+                if ((!Array.isArray(lt.sentences) || !lt.sentences.some(sentenceHasRichGrammar)) && freshLettersById.has(lt.id)) {
+                    lt.sentences = freshLettersById.get(lt.id);
+                    updated++;
+                }
+            }
+        }
+        return updated;
+    }
+
     async function bootstrapDefaultBookJson() {
         try {
-            const hasRealBook = state.books.some(bk =>
-                (bk.lessons || []).some(l => !l.isSample && ((l.words && l.words.length) || (l.stories && l.stories.length) || (l.grammar && l.grammar.length) || (l.verbs && l.verbs.length)))
-            );
-            if (hasRealBook) return;
             const res = await fetch('./json/Menschen-A1.2.json', { cache: 'no-cache' });
             if (!res.ok) return;
             const raw = await res.json();
             const book = normalizeBook(raw, 'Menschen');
             if (!book || !book.lessons || !book.lessons.length) return;
+
+            const hasRealBook = state.books.some(bk =>
+                (bk.lessons || []).some(l => !l.isSample && ((l.words && l.words.length) || (l.stories && l.stories.length) || (l.grammar && l.grammar.length) || (l.verbs && l.verbs.length)))
+            );
+            if (hasRealBook) {
+                // Merge missing rich sentence analyses into existing cached book without overwriting user edits/progress
+                let totalUpdated = 0;
+                for (const bk of state.books) {
+                    if (bk.id === book.id || (bk.name === book.name && bk.level === book.level)) {
+                        totalUpdated += _mergeRichAnalysesIntoExistingBook(bk, book);
+                    }
+                }
+                if (totalUpdated > 0) {
+                    save();
+                    renderAll();
+                }
+                return;
+            }
             // جایگزین کردن فقط کتاب پیش‌فرض خالی تا هیچ داده‌ی کاربری از بین نرود
             const existingIdx = state.books.findIndex(bk => bk.id === book.id || (bk.name === book.name && bk.level === book.level));
             if (existingIdx !== -1) state.books[existingIdx] = book;
@@ -12869,7 +13261,7 @@
                 ${it.ex ? `<div class="cfc-ex-box"><div dir="ltr">${esc(it.ex)}</div>${it.exMean ? `<div class="cfc-ex-fa">${esc(it.exMean)}</div>` : ''}</div>` : ''}
                 ${it.source ? `<div class="cfc-src-line">📍 ${esc(it.source)}</div>` : ''}
                 <div class="cfc-back-tools">
-                  ${it.type !== 'word' ? `<button type="button" class="btn btn-sm" id="cfcGrammarBtn">📖 گرامر</button>` : ''}
+                  ${(it.type !== 'word' || it.ex) ? `<button type="button" class="btn btn-sm" id="cfcGrammarBtn">📖 تحلیل جمله</button>` : ''}
                   <button type="button" class="btn btn-sm" id="cfcManageBtn">🔖 مدیریت پوشه</button>
                 </div>
               </div>
@@ -12895,7 +13287,6 @@
             document.getElementById('cfcFlipBtn')?.classList.toggle('hidden', cfcState.flipped);
             document.getElementById('cfcRateRow')?.classList.toggle('hidden', !cfcState.flipped);
         };
-
         document.getElementById('cfcCard')?.addEventListener('click', e => {
             if (e.target.closest('button')) return;
             flipCardInPlace();
@@ -12905,7 +13296,11 @@
         document.getElementById('cfcSpeakBack')?.addEventListener('click', e => { e.stopPropagation(); speak(it.de, it.audio); });
         document.getElementById('cfcGrammarBtn')?.addEventListener('click', e => {
             e.stopPropagation();
-            openGrammarExplainModal(it.de, it.fa || '', it.refId ? { id: it.refId, de: it.de, fa: it.fa } : null, it.lessonId);
+            if (it.type === 'word' && it.ex) {
+                openGrammarExplainModal(it.ex, it.exMean || '', null, it.lessonId);
+            } else {
+                openGrammarExplainModal(it.de, it.fa || '', it.refId ? { id: it.refId, de: it.de, fa: it.fa } : null, it.lessonId);
+            }
         });
         document.getElementById('cfcManageBtn')?.addEventListener('click', e => {
             e.stopPropagation();
